@@ -293,15 +293,220 @@
     return Array.isArray(value) ? value : [];
   }
 
+  function normalizeLoginValue(login) {
+    return String(login || '').trim().toLowerCase();
+  }
+
   function findByLogin(login) {
-    var normalized = String(login || '').trim().toLowerCase();
+    var normalized = normalizeLoginValue(login);
     return records(KEYS.accounts).find(function (account) {
-      return String(account.login).toLowerCase() === normalized;
+      return normalizeLoginValue(account.login) === normalized;
     }) || null;
   }
 
   function notFound(entity) {
     return new Error(entity + ' not found');
+  }
+
+  function mutationError(code, message) {
+    var error = new Error(message);
+    error.code = code;
+    return error;
+  }
+
+  // Logins are deliberately ASCII: they are used in URLs, session records and
+  // bracket references, and remain unambiguous when case is ignored.
+  function validateLogin(login) {
+    if (typeof login !== 'string') {
+      throw mutationError('INVALID_LOGIN', 'Логин должен быть строкой');
+    }
+    var normalized = normalizeLoginValue(login);
+    if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(normalized)) {
+      throw mutationError('INVALID_LOGIN', 'Логин: 3–40 символов; латинские буквы, цифры, точка, дефис или underscore; начинается с буквы или цифры');
+    }
+    return normalized;
+  }
+
+  function currentActorLogin() {
+    if (global.App && global.App.state && global.App.state.user && global.App.state.user.login) {
+      return normalizeLoginValue(global.App.state.user.login);
+    }
+    var session = readJSON(KEYS.session, null);
+    return session && session.login ? normalizeLoginValue(session.login) : '';
+  }
+
+  function validateAccountFields(record) {
+    var login = validateLogin(record && record.login);
+    if (typeof record.firstName !== 'string' || typeof record.lastName !== 'string') {
+      throw mutationError('INVALID_NAME', 'Имя и фамилия должны быть строками');
+    }
+    var firstName = record.firstName.trim();
+    var lastName = record.lastName.trim();
+    if (!firstName || !lastName) {
+      throw mutationError('INVALID_NAME', 'Имя и фамилия обязательны');
+    }
+    if (firstName.length > 60 || lastName.length > 60) {
+      throw mutationError('INVALID_NAME', 'Имя и фамилия должны содержать не более 60 символов');
+    }
+    if (typeof record.grade === 'boolean' || record.grade === null || record.grade === '') {
+      throw mutationError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
+    }
+    var grade = Number(record.grade);
+    if (!Number.isInteger(grade) || grade < 1 || grade > 11) {
+      throw mutationError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
+    }
+    if (record.role !== 'player' && record.role !== 'admin') {
+      throw mutationError('INVALID_ROLE', 'Роль должна быть игрок или администратор');
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'password') && typeof record.password !== 'string') {
+      throw mutationError('INVALID_PASSWORD', 'Пароль должен быть строкой');
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'password') && record.password.length < 6) {
+      throw mutationError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
+    }
+    if (!record.password && !record.passwordHash) {
+      throw mutationError('PASSWORD_REQUIRED', 'Пароль обязателен');
+    }
+    return { login: login, firstName: firstName, lastName: lastName, grade: grade, role: record.role };
+  }
+
+  function validateGameFields(record) {
+    var name = String(record && record.name || '').trim();
+    if (name.length < 2 || name.length > 40) {
+      throw mutationError('INVALID_GAME_NAME', 'Название игры должно содержать от 2 до 40 символов');
+    }
+    var emoji = String(record.emoji || '').trim();
+    if (!emoji) throw mutationError('INVALID_GAME_EMOJI', 'Выберите эмодзи игры');
+    var color = String(record.color || '').trim();
+    if (!/^#[0-9a-f]{6}$/i.test(color)) {
+      throw mutationError('INVALID_GAME_COLOR', 'Выберите корректный цвет игры');
+    }
+    var formats = Array.isArray(record.formats) ? record.formats.slice() : [];
+    if (!formats.length) {
+      throw mutationError('INVALID_GAME_FORMATS', 'Выберите хотя бы один формат');
+    }
+    formats = formats.map(function (format) { return String(format); });
+    if (formats.some(function (format) { return ['1v1', '3v3', '5v5'].indexOf(format) < 0; })) {
+      throw mutationError('INVALID_GAME_FORMATS', 'Формат должен быть 1v1, 3v3 или 5v5');
+    }
+    return { name: name, emoji: emoji, color: color.toUpperCase(), formats: formats };
+  }
+
+  function assertUniqueAccountLogin(all, login, excludeLogin) {
+    var normalized = normalizeLoginValue(login);
+    var excluded = normalizeLoginValue(excludeLogin);
+    if (all.some(function (account) {
+      return normalizeLoginValue(account.login) === normalized && normalizeLoginValue(account.login) !== excluded;
+    })) {
+      throw mutationError('ACCOUNT_EXISTS', 'Аккаунт с таким логином уже существует');
+    }
+  }
+
+  function assertUniqueGameName(all, name, excludeId) {
+    var normalized = String(name || '').trim().toLowerCase();
+    if (all.some(function (game) {
+      return game.id !== excludeId && String(game.name || '').trim().toLowerCase() === normalized;
+    })) {
+      throw mutationError('GAME_EXISTS', 'Игра с таким названием уже существует');
+    }
+  }
+
+  function assertAccountRoleProtection(all, previous, next) {
+    var actor = currentActorLogin();
+    if (actor === normalizeLoginValue(previous.login) && previous.role === 'admin' && next.role !== 'admin') {
+      throw mutationError('ACCOUNT_SELF_DEMOTION', 'Нельзя понизить самого себя');
+    }
+    var admins = all.filter(function (account) { return account.role === 'admin'; }).length;
+    if (previous.role === 'admin' && next.role !== 'admin' && admins <= 1) {
+      throw mutationError('LAST_ADMIN', 'Должен остаться хотя бы один админ');
+    }
+  }
+
+  function slotReferencesLogin(slot, login) {
+    if (!slot || typeof slot !== 'object') return false;
+    var normalized = normalizeLoginValue(login);
+    return ['login', 'accountLogin', 'captainLogin', 'playerLogin', 'userLogin'].some(function (key) {
+      return slot[key] !== undefined && slot[key] !== null && normalizeLoginValue(slot[key]) === normalized;
+    });
+  }
+
+  function bracketReferencesLogin(bracket, login) {
+    if (!bracket || typeof bracket !== 'object') return false;
+    if (slotReferencesLogin(bracket, login)) return true;
+    if (typeof bracket.champion === 'string' && normalizeLoginValue(bracket.champion) === normalizeLoginValue(login)) return true;
+    if (slotReferencesLogin(bracket.champion, login)) return true;
+    var rounds = Array.isArray(bracket.rounds) ? bracket.rounds : [];
+    var found = rounds.some(function (matches) {
+      return (Array.isArray(matches) ? matches : []).some(function (match) {
+        return !!match && (slotReferencesLogin(match.a, login) || slotReferencesLogin(match.b, login));
+      });
+    });
+    if (found) return true;
+    return (Array.isArray(bracket.slots) ? bracket.slots : []).some(function (slot) {
+      return slotReferencesLogin(slot, login);
+    });
+  }
+
+  function findAccountBracketReferences(login) {
+    var brackets = readJSON(KEYS.brackets, {});
+    var tournaments = records(KEYS.tournaments);
+    var titles = {};
+    tournaments.forEach(function (tournament) { titles[tournament.id] = tournament.title; });
+    return Object.keys(brackets).filter(function (tournamentId) {
+      return bracketReferencesLogin(brackets[tournamentId], login);
+    }).map(function (tournamentId) {
+      return { tournamentId: tournamentId, title: titles[tournamentId] || tournamentId };
+    });
+  }
+
+  function bracketReferenceError(reference) {
+    return mutationError('BRACKET_REFERENCE', 'Участник в сетке турнира „' + reference.title + '“. Сначала пересформируйте сетку');
+  }
+
+  function assertAccountDeleteProtection(all, account) {
+    var admins = all.filter(function (item) { return item.role === 'admin'; }).length;
+    if (account.role === 'admin' && admins <= 1) {
+      throw mutationError('LAST_ADMIN', 'Должен остаться хотя бы один админ');
+    }
+    if (currentActorLogin() === normalizeLoginValue(account.login)) {
+      throw mutationError('ACCOUNT_SELF_DELETE', 'Нельзя удалить собственный аккаунт');
+    }
+    var references = findAccountBracketReferences(account.login);
+    if (references.length) throw bracketReferenceError(references[0]);
+  }
+
+  function syncBracketIdentity(brackets, previousLogin, account) {
+    var oldLogin = normalizeLoginValue(previousLogin);
+    var newLogin = normalizeLoginValue(account.login);
+    function updateSlot(slot) {
+      if (!slot || typeof slot !== 'object' || !slotReferencesLogin(slot, oldLogin)) return;
+      ['login', 'accountLogin', 'captainLogin', 'playerLogin', 'userLogin'].forEach(function (key) {
+        if (slot[key] !== undefined && slot[key] !== null && normalizeLoginValue(slot[key]) === oldLogin) slot[key] = newLogin;
+      });
+      if (!slot.teamName) {
+        var fullName = (String(account.firstName || '') + ' ' + String(account.lastName || '')).trim() || newLogin;
+        if (Object.prototype.hasOwnProperty.call(slot, 'name')) slot.name = fullName;
+        if (Object.prototype.hasOwnProperty.call(slot, 'FIO')) slot.FIO = fullName;
+        if (Object.prototype.hasOwnProperty.call(slot, 'firstName')) slot.firstName = account.firstName;
+        if (Object.prototype.hasOwnProperty.call(slot, 'lastName')) slot.lastName = account.lastName;
+        if (Object.prototype.hasOwnProperty.call(slot, 'grade')) slot.grade = account.grade;
+      }
+    }
+    Object.keys(brackets || {}).forEach(function (tournamentId) {
+      var bracket = brackets[tournamentId];
+      if (!bracket || typeof bracket !== 'object') return;
+      if (typeof bracket.champion === 'string' && normalizeLoginValue(bracket.champion) === oldLogin) bracket.champion = newLogin;
+      updateSlot(bracket.champion);
+      (Array.isArray(bracket.rounds) ? bracket.rounds : []).forEach(function (matches) {
+        (Array.isArray(matches) ? matches : []).forEach(function (match) {
+          if (!match) return;
+          updateSlot(match.a);
+          updateSlot(match.b);
+        });
+      });
+      (Array.isArray(bracket.slots) ? bracket.slots : []).forEach(updateSlot);
+    });
+    return brackets;
   }
 
   async function accountPatch(patch) {
@@ -381,19 +586,21 @@
       },
       async create(account) {
         await ensureInitialized();
-        if (!account || !String(account.login || '').trim()) {
-          throw new Error('Account login is required');
-        }
-        var login = String(account.login).trim().toLowerCase();
-        if (findByLogin(login)) throw new Error('Account already exists');
+        if (!account) throw mutationError('INVALID_ACCOUNT', 'Аккаунт обязателен');
+        var all = records(KEYS.accounts);
         var record = clone(account);
-        record.login = login;
+        var validated = validateAccountFields(record);
+        assertUniqueAccountLogin(all, validated.login);
+        record.login = validated.login;
+        record.firstName = validated.firstName;
+        record.lastName = validated.lastName;
+        record.grade = validated.grade;
+        record.role = validated.role;
         var patch = await accountPatch(record);
         Object.assign(record, patch);
         delete record.password;
-        if (!record.passwordHash) throw new Error('Account password hash is required');
+        if (!record.passwordHash) throw mutationError('PASSWORD_REQUIRED', 'Пароль обязателен');
         record.createdAt = record.createdAt || nowISO();
-        var all = records(KEYS.accounts);
         all.push(record);
         writeJSON(KEYS.accounts, all);
         return clone(record);
@@ -402,25 +609,85 @@
         await ensureInitialized();
         var all = records(KEYS.accounts);
         var index = all.findIndex(function (account) {
-          return String(account.login).toLowerCase() === String(login || '').trim().toLowerCase();
+          return normalizeLoginValue(account.login) === normalizeLoginValue(login);
         });
         if (index < 0) throw notFound('Account');
-        var changes = await accountPatch(patch);
-        delete changes.login;
+        var previous = clone(all[index]);
+        var changesInput = clone(patch) || {};
+        var merged = Object.assign({}, previous, changesInput);
+        var validated = validateAccountFields(merged);
+        assertUniqueAccountLogin(all, validated.login, previous.login);
+        var next = Object.assign({}, previous, changesInput);
+        next.login = validated.login;
+        next.firstName = validated.firstName;
+        next.lastName = validated.lastName;
+        next.grade = validated.grade;
+        next.role = validated.role;
+        assertAccountRoleProtection(all, previous, next);
+        var changes = await accountPatch(changesInput);
         delete changes.password;
-        all[index] = Object.assign({}, all[index], changes, { login: all[index].login });
+        next = Object.assign({}, previous, changes, {
+          login: validated.login,
+          firstName: validated.firstName,
+          lastName: validated.lastName,
+          grade: validated.grade,
+          role: validated.role
+        });
+        var oldLogin = normalizeLoginValue(previous.login);
+        var loginChanged = oldLogin !== normalizeLoginValue(next.login);
+        all[index] = next;
         writeJSON(KEYS.accounts, all);
-        return clone(all[index]);
+
+        var applications = records(KEYS.applications);
+        var applicationsChanged = false;
+        applications.forEach(function (application) {
+          if (loginChanged && normalizeLoginValue(application.accountLogin) === oldLogin) {
+            application.accountLogin = next.login;
+            applicationsChanged = true;
+          }
+        });
+        if (applicationsChanged) writeJSON(KEYS.applications, applications);
+
+        var brackets = readJSON(KEYS.brackets, {});
+        var beforeBrackets = JSON.stringify(brackets);
+        syncBracketIdentity(brackets, previous.login, next);
+        if (JSON.stringify(brackets) !== beforeBrackets) writeJSON(KEYS.brackets, brackets);
+
+        if (loginChanged) {
+          var tournaments = records(KEYS.tournaments);
+          var tournamentsChanged = false;
+          tournaments.forEach(function (tournament) {
+            if (normalizeLoginValue(tournament.createdBy) === oldLogin) {
+              tournament.createdBy = next.login;
+              tournamentsChanged = true;
+            }
+          });
+          if (tournamentsChanged) writeJSON(KEYS.tournaments, tournaments);
+        }
+        var session = readJSON(KEYS.session, null);
+        if (session && normalizeLoginValue(session.login) === oldLogin) {
+          session.login = next.login;
+          session.role = next.role;
+          writeJSON(KEYS.session, session);
+        }
+        return clone(next);
       },
       async remove(login) {
         await ensureInitialized();
         var all = records(KEYS.accounts);
-        var normalized = String(login || '').trim().toLowerCase();
-        var next = all.filter(function (account) {
-          return String(account.login).toLowerCase() !== normalized;
-        });
-        if (next.length === all.length) return false;
+        var normalized = normalizeLoginValue(login);
+        var account = all.find(function (item) { return normalizeLoginValue(item.login) === normalized; });
+        if (!account) return false;
+        assertAccountDeleteProtection(all, account);
+        var next = all.filter(function (item) { return normalizeLoginValue(item.login) !== normalized; });
         writeJSON(KEYS.accounts, next);
+        // Account deletion is intentionally cascading. The administrator takes
+        // a snapshot before calling this method so Undo can restore both parts.
+        writeJSON(KEYS.applications, records(KEYS.applications).filter(function (application) {
+          return normalizeLoginValue(application.accountLogin) !== normalized;
+        }));
+        var session = readJSON(KEYS.session, null);
+        if (session && normalizeLoginValue(session.login) === normalized) removeItem(KEYS.session);
         return true;
       }
     },
@@ -436,13 +703,27 @@
       },
       async create(game) {
         await ensureInitialized();
-        if (!game || !game.name) throw new Error('Game name is required');
+        if (!game) throw mutationError('INVALID_GAME', 'Игра обязательна');
         var record = clone(game);
         record.id = record.id || randomId();
-        if (records(KEYS.games).some(function (item) { return item.id === record.id; })) {
-          throw new Error('Game already exists');
+        // Defaults keep the original public CRUD API convenient for callers;
+        // the admin form always supplies and validates every field explicitly.
+        record.emoji = record.emoji || '🌟';
+        record.color = record.color || '#7C3AED';
+        if (record.formats !== undefined && !Array.isArray(record.formats)) {
+          throw mutationError('INVALID_GAME_FORMATS', 'Форматы должны быть массивом 1v1, 3v3 или 5v5');
         }
+        record.formats = Array.isArray(record.formats) ? record.formats : ['1v1'];
+        var validated = validateGameFields(record);
         var all = records(KEYS.games);
+        assertUniqueGameName(all, validated.name);
+        if (all.some(function (item) { return item.id === record.id; })) {
+          throw mutationError('GAME_EXISTS', 'Игра с таким идентификатором уже существует');
+        }
+        record.name = validated.name;
+        record.emoji = validated.emoji;
+        record.color = validated.color;
+        record.formats = validated.formats;
         all.push(record);
         writeJSON(KEYS.games, all);
         return clone(record);
@@ -454,16 +735,24 @@
         if (index < 0) throw notFound('Game');
         var changes = clone(patch) || {};
         delete changes.id;
-        all[index] = Object.assign({}, all[index], changes);
+        var merged = Object.assign({}, all[index], changes);
+        var validated = validateGameFields(merged);
+        assertUniqueGameName(all, validated.name, id);
+        all[index] = Object.assign({}, all[index], changes, validated);
         writeJSON(KEYS.games, all);
         return clone(all[index]);
       },
       async remove(id) {
         await ensureInitialized();
         var all = records(KEYS.games);
-        var next = all.filter(function (game) { return game.id !== id; });
-        if (next.length === all.length) return false;
-        writeJSON(KEYS.games, next);
+        if (!all.some(function (game) { return game.id === id; })) return false;
+        var tournamentCount = records(KEYS.tournaments).filter(function (tournament) {
+          return tournament.gameId === id;
+        }).length;
+        if (tournamentCount) {
+          throw mutationError('GAME_HAS_TOURNAMENTS', 'Нельзя удалить игру: есть турниры (' + tournamentCount + ')');
+        }
+        writeJSON(KEYS.games, all.filter(function (game) { return game.id !== id; }));
         return true;
       }
     },
@@ -645,7 +934,78 @@
         return records(KEYS.applications).filter(function (application) {
           return application.tournamentId === tournamentId && application.status === 'approved';
         }).length;
-      }
+      },
+      async countTournamentsForGame(gameId) {
+        await ensureInitialized();
+        return records(KEYS.tournaments).filter(function (tournament) {
+          return tournament.gameId === gameId;
+        }).length;
+      },
+      async countAdmins() {
+        await ensureInitialized();
+        return records(KEYS.accounts).filter(function (account) { return account.role === 'admin'; }).length;
+      },
+      async findAccountBracketReferences(login) {
+        await ensureInitialized();
+        return findAccountBracketReferences(login);
+      },
+      bracketReferencesLogin: bracketReferencesLogin,
+      async accountSnapshot(login) {
+        await ensureInitialized();
+        var account = findByLogin(login);
+        if (!account) return null;
+        return {
+          account: clone(account),
+          applications: clone(records(KEYS.applications).filter(function (application) {
+            return normalizeLoginValue(application.accountLogin) === normalizeLoginValue(login);
+          }))
+        };
+      },
+      async restoreAccount(snapshot) {
+        await ensureInitialized();
+        if (!snapshot || !snapshot.account || !snapshot.account.login) {
+          throw mutationError('INVALID_ACCOUNT_SNAPSHOT', 'Снимок аккаунта обязателен');
+        }
+        var all = records(KEYS.accounts);
+        var login = normalizeLoginValue(snapshot.account.login);
+        if (all.some(function (account) { return normalizeLoginValue(account.login) === login; })) {
+          throw mutationError('ACCOUNT_EXISTS', 'Аккаунт с таким логином уже существует');
+        }
+        var account = clone(snapshot.account);
+        account.login = login;
+        all.push(account);
+        writeJSON(KEYS.accounts, all);
+        var applications = records(KEYS.applications);
+        (snapshot.applications || []).forEach(function (record) {
+          if (!record || !record.id) return;
+          var index = applications.findIndex(function (item) { return item.id === record.id; });
+          if (index >= 0) applications[index] = clone(record);
+          else applications.push(clone(record));
+        });
+        writeJSON(KEYS.applications, applications);
+        return clone(account);
+      },
+      async restoreGame(game) {
+        await ensureInitialized();
+        if (!game || !game.id) throw mutationError('INVALID_GAME_SNAPSHOT', 'Снимок игры обязателен');
+        var all = records(KEYS.games);
+        if (all.some(function (item) { return item.id === game.id; })) {
+          throw mutationError('GAME_EXISTS', 'Игра с таким идентификатором уже существует');
+        }
+        var validated = validateGameFields(game);
+        assertUniqueGameName(all, validated.name);
+        var record = clone(game);
+        record.name = validated.name;
+        record.emoji = validated.emoji;
+        record.color = validated.color;
+        record.formats = validated.formats;
+        all.push(record);
+        writeJSON(KEYS.games, all);
+        return clone(record);
+      },
+      validateAccountFields: validateAccountFields,
+      validateGameFields: validateGameFields,
+      normalizeLogin: normalizeLoginValue
     }
   };
 

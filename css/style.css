@@ -4108,3 +4108,620 @@ div[id] {
     display: none;
   }
 }
+
+/* ================================================================
+   Stage 4 — games, accounts, import/export and accessible management
+   ================================================================ */
+.admin-page,
+.admin-tab-overview,
+.admin-tab-tournaments,
+.admin-tab-applications,
+.admin-tab-games,
+.admin-tab-accounts {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-heading p,
+.account-management-heading p {
+  max-width: 720px;
+  margin-bottom: 0;
+}
+
+.account-management-heading {
+  align-items: flex-start;
+}
+
+.account-management-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.admin-game-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.admin-game-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 245px;
+  padding: 23px;
+  overflow: hidden;
+  flex-direction: column;
+  transition: transform 0.25s var(--ease), border-color 0.25s, box-shadow 0.25s;
+}
+
+.admin-game-card:hover,
+.admin-game-card.reveal.visible:hover {
+  border-color: var(--game-color);
+  box-shadow: 0 14px 38px rgba(7, 7, 15, 0.42), 0 0 24px color-mix(in srgb, var(--game-color) 28%, transparent);
+  transform: translateY(-4px);
+}
+
+.admin-game-card .game-color-bar {
+  background: var(--game-color);
+  box-shadow: 0 0 18px var(--game-color);
+}
+
+.admin-game-card-top {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 14px;
+}
+
+.admin-game-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  font-size: 32px;
+  line-height: 1;
+}
+
+.admin-game-title {
+  min-width: 0;
+}
+
+.admin-game-title h3 {
+  margin-bottom: 7px;
+  overflow-wrap: anywhere;
+}
+
+.tournament-count {
+  display: inline-flex;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.admin-game-formats {
+  margin-top: 20px;
+}
+
+.admin-game-actions {
+  display: flex;
+  align-items: center;
+  margin-top: auto;
+  padding-top: 20px;
+  gap: 8px;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--text-muted);
+  background: rgba(124, 58, 237, 0.07);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  transition: color 0.2s, border-color 0.2s, background 0.2s, transform 0.2s;
+}
+
+.icon-button .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--cyan);
+  background: rgba(34, 211, 238, 0.1);
+  border-color: var(--cyan);
+  transform: translateY(-2px);
+}
+
+.icon-button.btn-danger,
+.icon-button.is-blocked {
+  color: var(--red);
+}
+
+.icon-button.is-blocked {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.account-filters {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.35fr) minmax(145px, 0.65fr) minmax(240px, 1fr) auto;
+  align-items: end;
+  margin-bottom: 20px;
+  padding: 15px;
+  gap: 14px;
+}
+
+.account-filters:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.account-filters .account-search {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px;
+}
+
+.account-grade-label,
+.account-role-filter {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.account-grade-label > span,
+.account-role-filter > span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.account-grade-filter {
+  width: 100%;
+  min-width: 0;
+}
+
+.role-filter-chips {
+  flex-wrap: wrap;
+  width: 100%;
+  padding-bottom: 0;
+  overflow-x: visible;
+  gap: 6px;
+}
+
+.role-filter-chips .filter-chip {
+  flex: 0 0 auto;
+}
+
+.account-filter-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.account-found-count {
+  color: var(--cyan);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.account-management-list {
+  min-width: 0;
+}
+
+.account-management-table {
+  min-width: 760px;
+}
+
+.account-person {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+
+.account-person .avatar {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.account-person > div {
+  min-width: 0;
+}
+
+.account-person strong,
+.account-person small {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.account-person small {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.application-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 26px;
+  padding: 3px 8px;
+  color: var(--cyan);
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.account-actions {
+  flex-wrap: nowrap;
+}
+
+.admin-form {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-form .form-field,
+.admin-form .form-grid-two > .form-field {
+  min-width: 0;
+}
+
+.form-grid-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.emoji-picker,
+.color-presets,
+.format-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.emoji-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 39px;
+  height: 39px;
+  padding: 0;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 21px;
+  line-height: 1;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s;
+}
+
+.emoji-choice:hover,
+.emoji-choice.active {
+  background: rgba(34, 211, 238, 0.12);
+  border-color: var(--cyan);
+  transform: translateY(-2px);
+}
+
+.color-preset {
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  transition: transform 0.2s, border-color 0.2s;
+}
+
+.color-preset:hover,
+.color-preset.active {
+  border-color: var(--text-primary);
+  transform: scale(1.1);
+}
+
+input[type='color'] {
+  width: 68px;
+  height: 40px;
+  padding: 3px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.format-checkbox {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.format-checkbox:has(input:checked) {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.format-checkbox input {
+  margin: 0;
+  accent-color: var(--cyan);
+}
+
+.game-live-preview {
+  width: min(100%, 280px);
+}
+
+.game-live-preview .game-card {
+  min-height: 180px;
+  padding: 20px;
+  pointer-events: none;
+}
+
+.game-preview-field {
+  padding-top: 4px;
+}
+
+.admin-modal {
+  width: min(100%, 620px);
+}
+
+.game-form-modal {
+  width: min(100%, 560px);
+}
+
+.account-import-form textarea {
+  min-height: 180px;
+  resize: vertical;
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.import-result {
+  margin: 0;
+  padding: 11px 13px;
+  color: var(--lime);
+  background: rgba(163, 230, 53, 0.07);
+  border: 1px solid rgba(163, 230, 53, 0.25);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.tab-button:focus-visible,
+.icon-button:focus-visible,
+.emoji-choice:focus-visible,
+.color-preset:focus-visible,
+.format-checkbox:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.tab-button.active::after {
+  height: 3px;
+  background: var(--grad-brand);
+}
+
+@media (min-width: 1440px) {
+  .admin-game-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .account-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account-filter-meta {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 900px) {
+  .admin-game-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account-management-heading {
+    flex-direction: column;
+  }
+
+  .account-management-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 699px) {
+  .account-filters {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+
+  .account-management-table {
+    min-width: 0;
+  }
+
+  .account-management-actions {
+    width: 100%;
+  }
+
+  .account-management-actions .btn {
+    flex: 1 1 auto;
+  }
+
+  .account-filter-meta {
+    justify-content: space-between;
+  }
+
+  .account-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-game-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-game-card {
+    min-height: 220px;
+    padding: 18px;
+  }
+
+  .admin-game-emoji {
+    width: 50px;
+    height: 50px;
+    font-size: 28px;
+  }
+
+  .form-grid-two {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-modal,
+  .game-form-modal {
+    width: 100%;
+  }
+
+  .modal-card.admin-modal {
+    padding: 17px;
+  }
+
+  .admin-form {
+    gap: 13px;
+  }
+
+  .emoji-choice {
+    width: 35px;
+    height: 35px;
+    font-size: 19px;
+  }
+
+  .color-preset {
+    width: 28px;
+    height: 28px;
+  }
+
+  .account-management-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .account-management-actions .btn {
+    width: 100%;
+  }
+
+  .account-filter-meta {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .account-filter-meta .btn {
+    width: 100%;
+  }
+
+  .tab-bar {
+    gap: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-game-card,
+  .icon-button,
+  .emoji-choice,
+  .color-preset {
+    transition: none;
+  }
+
+  .admin-game-card:hover,
+  .admin-game-card.reveal.visible:hover,
+  .icon-button:hover:not(:disabled),
+  .emoji-choice:hover,
+  .color-preset:hover {
+    transform: none;
+  }
+}
+
+/* Stage 4 form controls share the existing dark input treatment. */
+.admin-form input:not([type='checkbox']):not([type='color']):not([type='file']),
+.admin-form select,
+.admin-form textarea,
+.admin-form input[type='file'] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--text-primary);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.admin-form textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.admin-form input[type='file'] {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.admin-form input:focus,
+.admin-form select:focus,
+.admin-form textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--glow-cyan);
+}
+
+.toast,
+.toast-text {
+  min-width: 0;
+}
+
+.toast-text {
+  overflow-wrap: anywhere;
+}
