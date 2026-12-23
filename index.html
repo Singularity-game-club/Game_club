@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07070F">
+  <meta name="description" content="Singularity Arena — школьная киберспортивная платформа: турниры, сетки и чемпионы школы Singularity.">
+  <title>Singularity Arena — киберспорт школы Singularity</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Unbounded:wght@600;700;800;900&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/data.js" defer></script>
+  <script src="js/auth.js" defer></script>
+  <script src="js/ui.js" defer></script>
+  <script src="js/pages/home.js" defer></script>
+  <script src="js/pages/tournaments.js" defer></script>
+  <script src="js/pages/tournament.js" defer></script>
+  <script src="js/pages/profile.js" defer></script>
+  <script src="js/pages/admin.js" defer></script>
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#/" data-scroll-to="app">Перейти к содержимому</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#/" aria-label="Singularity Arena — на главную">
+        <svg class="brand-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="logo-gradient" x1="5" y1="5" x2="43" y2="43" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#7C3AED"></stop>
+              <stop offset="0.5" stop-color="#22D3EE"></stop>
+              <stop offset="1" stop-color="#E879F9"></stop>
+            </linearGradient>
+          </defs>
+          <ellipse cx="24" cy="24" rx="20" ry="8" transform="rotate(-28 24 24)" stroke="url(#logo-gradient)" stroke-width="2"></ellipse>
+          <ellipse cx="24" cy="24" rx="12" ry="20" transform="rotate(32 24 24)" stroke="url(#logo-gradient)" stroke-width="1.5" opacity="0.75"></ellipse>
+          <circle cx="24" cy="24" r="3" fill="#22D3EE"></circle>
+        </svg>
+        <span class="brand-text">SINGULARITY ARENA</span>
+      </a>
+      <nav id="desktop-nav" class="desktop-nav" aria-label="Основная навигация"></nav>
+      <div id="header-auth" class="header-auth"></div>
+      <button id="burger" class="burger" type="button" data-action="toggle-mobile" aria-label="Открыть меню" aria-controls="mobile-panel" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-scrim" class="mobile-scrim" hidden></div>
+  <aside id="mobile-panel" class="mobile-panel" aria-label="Мобильное меню" aria-hidden="true">
+    <div class="mobile-panel-header">
+      <span class="mobile-panel-title">Меню</span>
+      <button type="button" class="icon-button" data-action="close-mobile" aria-label="Закрыть меню">✕</button>
+    </div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Мобильная навигация"></nav>
+    <div id="mobile-auth" class="mobile-auth"></div>
+    <div class="mobile-panel-footer">Школа Singularity · киберспорт</div>
+  </aside>
+
+  <main id="app" tabindex="-1"></main>
+  <footer class="site-footer">
+    <div class="footer-inner page-width">
+      <span>Школа Singularity · <span id="footer-year">2026</span></span>
+      <span>Сделано учениками</span>
+    </div>
+  </footer>
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root"></div>
+  <noscript><div class="noscript-message">Для работы Singularity Arena включите JavaScript.</div></noscript>
+</body>
+</html>
