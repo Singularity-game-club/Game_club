@@ -379,7 +379,11 @@
     grid: [['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }], ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }], ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }], ['rect', { x: '14', y: '14', width: '7', height: '7', rx: '1' }]],
     edit: [['path', { d: 'M12 20h9' }], ['path', { d: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z' }]],
     trash: [['path', { d: 'M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6' }]],
-    filter: [['path', { d: 'M3 5h18l-7 8v6l-4 2v-8Z' }]]
+    filter: [['path', { d: 'M3 5h18l-7 8v6l-4 2v-8Z' }]],
+    key: [['circle', { cx: '8', cy: '15', r: '4' }], ['path', { d: 'm11 12 8-8M15 8l3 3M18 5l2 2' }]],
+    upload: [['path', { d: 'M12 16V4M7 9l5-5 5 5M4 15v5h16v-5' }]],
+    download: [['path', { d: 'M12 4v12M7 11l5 5 5-5M4 20h16' }]],
+    userPlus: [['path', { d: 'M15 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2' }], ['circle', { cx: '8', cy: '7', r: '4' }], ['path', { d: 'M19 8v6M16 11h6' }]]
   };
 
   function icon(name, extraClass) {
@@ -400,16 +404,51 @@
     return svg;
   }
 
-  function tabBar(tabs, active, onChange) {
-    var bar = el('div', { className: 'tab-bar', attrs: { role: 'tablist', 'aria-label': 'Разделы администратора' } });
+  function tabBar(tabs, active, onChange, options) {
+    options = options || {};
+    var bar = el('div', { className: 'tab-bar', attrs: { role: 'tablist', 'aria-label': options.label || 'Разделы администратора' } });
+    var buttons = [];
+    function activate(tab, focus) {
+      buttons.forEach(function (item) {
+        var selected = item.tab.id === tab.id;
+        item.button.classList.toggle('active', selected);
+        item.button.setAttribute('aria-selected', String(selected));
+        item.button.setAttribute('tabindex', selected ? '0' : '-1');
+      });
+      if (focus) {
+        var target = buttons.find(function (item) { return item.tab.id === tab.id; });
+        if (target) target.button.focus();
+      }
+      if (onChange) onChange(tab.id);
+    }
     tabs.forEach(function (tab) {
       var selected = tab.id === active;
-      bar.appendChild(el('button', {
+      var button = el('button', {
         className: 'tab-button' + (selected ? ' active' : ''),
         text: tab.label,
-        attrs: { type: 'button', role: 'tab', 'aria-selected': String(selected), 'data-tab': tab.id },
-        on: { click: function () { if (onChange) onChange(tab.id); } }
-      }));
+        attrs: {
+          type: 'button', role: 'tab', 'aria-selected': String(selected), 'data-tab': tab.id,
+          id: (options.idPrefix || 'tab') + '-' + tab.id,
+          'aria-controls': options.panelId || ('tab-panel-' + tab.id),
+          tabindex: selected ? '0' : '-1'
+        },
+        on: { click: function () { activate(tab, false); } }
+      });
+      buttons.push({ tab: tab, button: button });
+      bar.appendChild(button);
+    });
+    bar.addEventListener('keydown', function (event) {
+      if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].indexOf(event.key) < 0 || !buttons.length) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var current = buttons.findIndex(function (item) { return item.button === document.activeElement; });
+      if (current < 0) current = buttons.findIndex(function (item) { return item.button.getAttribute('aria-selected') === 'true'; });
+      if (current < 0) current = 0;
+      var next = current;
+      if (event.key === 'ArrowRight') next = (current + 1) % buttons.length;
+      if (event.key === 'ArrowLeft') next = (current - 1 + buttons.length) % buttons.length;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = buttons.length - 1;
+      activate(buttons[next].tab, true);
     });
     return bar;
   }
@@ -463,7 +502,7 @@
     var closeButton = element.lastChild;
     closeButton.appendChild(icon('close'));
     container.appendChild(element);
-    while (container.children.length > 5) container.removeChild(container.firstElementChild);
+    while (container.children.length > 4) container.removeChild(container.firstElementChild);
     requestAnimationFrame(function () { element.classList.add('show'); });
     timer = setTimeout(dismiss, duration === undefined ? 4000 : duration);
     return { dismiss: dismiss };
@@ -541,7 +580,9 @@
     }
 
     if (dismissible) {
-      overlay.addEventListener('mousedown', function (event) { if (event.target === overlay) close(); });
+      var closeOnScrim = function (event) { if (event.target === overlay) close(); };
+      overlay.addEventListener('mousedown', closeOnScrim);
+      overlay.addEventListener('click', closeOnScrim);
     }
     document.addEventListener('keydown', onKeydown);
     activeModal = { overlay: overlay, close: close };
