@@ -1,99 +1,160 @@
-/* Tournament catalog with live search and game filters. */
+/* Full tournament catalog with combinable filters and application actions. */
 (function (global) {
   'use strict';
 
   var App = global.App = global.App || {};
   App.pages = App.pages || {};
-  var catalogState = { query: '', gameId: 'all' };
+  var catalogState = { query: '', gameIds: [], status: 'all', sort: 'date-asc' };
+
+  function chip(label, active, color, onClick, pressed) {
+    return UI.el('button', {
+      className: 'filter-chip' + (active ? ' active' : ''),
+      text: label,
+      attrs: { type: 'button', 'aria-pressed': String(!!pressed) },
+      style: color ? { '--chip-color': color } : {},
+      on: { click: onClick }
+    });
+  }
 
   App.pages.tournaments = {
     async render() {
       var main = document.getElementById('app');
       var results = await Promise.all([Data.tournaments.list(), Data.games.list(), Data.applications.list()]);
-      var tournaments = results[0];
-      var games = results[1];
-      var applications = results[2];
+      var tournaments = results[0], games = results[1], applications = results[2];
       var user = App.state ? App.state.user : null;
       var gameMap = {};
       games.forEach(function (game) { gameMap[game.id] = game; });
       var approvedCounts = {};
       applications.forEach(function (application) {
-        if (application.status === 'approved') {
-          approvedCounts[application.tournamentId] = (approvedCounts[application.tournamentId] || 0) + 1;
-        }
+        if (application.status === 'approved') approvedCounts[application.tournamentId] = (approvedCounts[application.tournamentId] || 0) + 1;
       });
 
-      function chipsMarkup() {
-        var allActive = catalogState.gameId === 'all' ? ' active' : '';
-        var html = '<button type="button" class="filter-chip chip-all' + allActive + '" data-game-filter="all">Все игры</button>';
-        html += games.map(function (game) {
-          var active = catalogState.gameId === game.id ? ' active' : '';
-          return '<button type="button" class="filter-chip' + active + '" data-game-filter="' + UI.escapeHtml(game.id) + '" style="--chip-color:' + UI.safeColor(game.color, '#7C3AED') + '"><span class="chip-dot"></span>' + UI.escapeHtml(game.name) + '</button>';
-        }).join('');
-        return html;
+      var foundCount = UI.el('span', { className: 'catalog-count' });
+      var heading = UI.el('div', { className: 'page-heading reveal' }, [
+        UI.el('span', { className: 'eyebrow', text: 'Арена ждёт' }),
+        UI.el('h1', { className: 'gradient-title', text: 'Турниры' }),
+        UI.el('p', { text: 'Найди свой следующий матч и забронируй место в сетке.' }),
+        foundCount
+      ]);
+      var search = UI.el('input', {
+        attrs: { id: 'tournament-search', type: 'search', autocomplete: 'off' },
+        props: { value: catalogState.query }
+      });
+      var searchLabel = UI.el('label', { className: 'search-field', attrs: { for: 'tournament-search' } }, [
+        UI.icon('search'), UI.el('span', { className: 'visually-hidden', text: 'Поиск турниров' }), search
+      ]);
+      var gameChips = UI.el('div', { className: 'filter-chips game-filter-chips', attrs: { 'aria-label': 'Фильтр по играм' } });
+      var statusChips = UI.el('div', { className: 'filter-chips status-filter-chips', attrs: { 'aria-label': 'Фильтр по статусу' } });
+      var sortSelect = UI.inlineSelect([
+        { value: 'date-asc', label: 'По дате ↑' },
+        { value: 'date-desc', label: 'По дате ↓' },
+        { value: 'fill-desc', label: 'По заполненности ↓' },
+        { value: 'title-asc', label: 'По названию А-Я' }
+      ], catalogState.sort, function (value) { catalogState.sort = value; draw(); }, 'catalog-sort-select', { 'aria-label': 'Сортировка турниров' });
+      var toolbar = UI.el('div', { className: 'catalog-toolbar card reveal' }, [
+        searchLabel,
+        UI.el('div', { className: 'catalog-filter-group' }, [UI.el('span', { className: 'filter-label', text: 'Игры' }), gameChips]),
+        UI.el('div', { className: 'catalog-filter-group' }, [UI.el('span', { className: 'filter-label', text: 'Статус' }), statusChips]),
+        UI.el('label', { className: 'catalog-sort' }, [UI.el('span', { text: 'Сортировка' }), sortSelect])
+      ]);
+      var grid = UI.el('div', { className: 'tournament-grid catalog-grid', attrs: { 'aria-live': 'polite' } });
+      var page = UI.el('section', { className: 'page-shell catalog-page page-width' }, [heading, toolbar, grid]);
+      UI.clear(main);
+      main.appendChild(page);
+
+      function renderGameChips() {
+        UI.clear(gameChips);
+        gameChips.appendChild(chip('Все игры', catalogState.gameIds.length === 0, null, function () {
+          catalogState.gameIds = []; renderGameChips(); draw();
+        }, catalogState.gameIds.length === 0));
+        games.forEach(function (game) {
+          var selected = catalogState.gameIds.indexOf(game.id) !== -1;
+          gameChips.appendChild(chip(game.name, selected, UI.safeColor(game.color, '#7C3AED'), function () {
+            var index = catalogState.gameIds.indexOf(game.id);
+            if (index === -1) catalogState.gameIds.push(game.id);
+            else catalogState.gameIds.splice(index, 1);
+            renderGameChips(); draw();
+          }, selected));
+        });
       }
 
-      main.innerHTML = '' +
-        '<section class="page-shell catalog-page page-width">' +
-          '<div class="page-heading reveal"><span class="eyebrow">Арена ждёт</span><h1 class="gradient-title">Турниры</h1><p>Найди свой следующий матч и забронируй место в сетке.</p></div>' +
-          '<div class="catalog-toolbar card reveal">' +
-            '<label class="search-field" for="tournament-search">' + UI.icon('search') + '<span class="visually-hidden">Поиск турниров</span><input id="tournament-search" type="search" autocomplete="off" value="' + UI.escapeHtml(catalogState.query) + '"></label>' +
-            '<div class="filter-chips" id="catalog-chips" aria-label="Фильтр по играм">' + chipsMarkup() + '</div>' +
-          '</div>' +
-          '<div id="catalog-grid" class="tournament-grid catalog-grid" aria-live="polite"></div>' +
-        '</section>';
+      function renderStatusChips() {
+        UI.clear(statusChips);
+        var statuses = [
+          { id: 'all', label: 'Все' }, { id: 'soon', label: 'Скоро' }, { id: 'registration', label: 'Регистрация' },
+          { id: 'live', label: 'Идёт' }, { id: 'finished', label: 'Завершён' }
+        ];
+        statuses.forEach(function (status) {
+          statusChips.appendChild(chip(status.label, catalogState.status === status.id, null, function () {
+            catalogState.status = status.id; renderStatusChips(); draw();
+          }, catalogState.status === status.id));
+        });
+      }
 
-      var search = main.querySelector('#tournament-search');
-      var chips = main.querySelector('#catalog-chips');
-      var grid = main.querySelector('#catalog-grid');
+      function resetFilters() {
+        catalogState.query = '';
+        catalogState.gameIds = [];
+        catalogState.status = 'all';
+        catalogState.sort = 'date-asc';
+        search.value = '';
+        sortSelect.value = 'date-asc';
+        renderGameChips(); renderStatusChips(); draw();
+        search.focus();
+      }
 
       function draw() {
         var query = catalogState.query.trim().toLowerCase();
         var filtered = tournaments.filter(function (tournament) {
           var matchesQuery = !query || String(tournament.title).toLowerCase().indexOf(query) !== -1;
-          var matchesGame = catalogState.gameId === 'all' || tournament.gameId === catalogState.gameId;
-          return matchesQuery && matchesGame;
+          var matchesGame = catalogState.gameIds.length === 0 || catalogState.gameIds.indexOf(tournament.gameId) !== -1;
+          var matchesStatus = catalogState.status === 'all' || tournament.status === catalogState.status;
+          return matchesQuery && matchesGame && matchesStatus;
         });
+        filtered.sort(function (a, b) {
+          if (catalogState.sort === 'date-desc') return new Date(b.startDate).getTime() - new Date(a.startDate).getTime();
+          if (catalogState.sort === 'fill-desc') {
+            var aFill = a.maxSlots ? (approvedCounts[a.id] || 0) / a.maxSlots : 0;
+            var bFill = b.maxSlots ? (approvedCounts[b.id] || 0) / b.maxSlots : 0;
+            return bFill - aFill;
+          }
+          if (catalogState.sort === 'title-asc') return String(a.title).localeCompare(String(b.title), 'ru');
+          return new Date(a.startDate).getTime() - new Date(b.startDate).getTime();
+        });
+        foundCount.textContent = 'Найдено: ' + filtered.length;
+        UI.clear(grid);
         if (!filtered.length) {
-          var action = '';
-          if (catalogState.query || catalogState.gameId !== 'all') {
-            action += '<button type="button" class="btn btn-ghost" data-clear-filters>Сбросить фильтры</button>';
-          }
-          if (user && user.role === 'admin') {
-            action += '<a class="btn btn-primary" href="#/admin">' + UI.icon('plus') + 'Создать</a>';
-          }
-          grid.innerHTML = UI.emptyState('⌕', 'Турниров пока нет', 'Попробуйте изменить запрос или выбрать другую игру.', action);
+          var emptyActions = [UI.button('Сбросить фильтры', 'btn btn-ghost', resetFilters)];
+          if (user && user.role === 'admin') emptyActions.push(UI.link('Создать', '#/admin', 'btn btn-primary'));
+          grid.appendChild(UI.emptyState('search', 'Турниров пока нет', 'Попробуйте изменить запрос или фильтры.', emptyActions));
         } else {
-          grid.innerHTML = filtered.map(function (tournament) {
-            return UI.tournamentCard(tournament, gameMap[tournament.gameId], approvedCounts[tournament.id] || 0);
-          }).join('');
+          filtered.forEach(function (tournament) {
+            grid.appendChild(UI.tournamentCard(tournament, gameMap[tournament.gameId], approvedCounts[tournament.id] || 0, {
+              user: user,
+              applications: applications,
+              onOpen: function (id) { App.navigate('#/tournament/' + encodeURIComponent(id)); },
+              handlers: {
+                onLogin: function () { App.requestApplication(tournament.id); },
+                onApply: function () { App.openApplication(tournament.id); },
+                onWithdraw: function (application) { App.withdrawApplication(application); }
+              }
+            }));
+          });
         }
         UI.initAnimations(grid);
       }
 
+      var debounceTimer = null;
       search.addEventListener('input', function () {
-        catalogState.query = search.value;
-        draw();
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(function () {
+          catalogState.query = search.value;
+          draw();
+        }, 150);
       });
-      chips.addEventListener('click', function (event) {
-        var button = event.target.closest('[data-game-filter]');
-        if (!button) return;
-        catalogState.gameId = button.getAttribute('data-game-filter');
-        chips.innerHTML = chipsMarkup();
-        draw();
-      });
-      grid.addEventListener('click', function (event) {
-        if (!event.target.closest('[data-clear-filters]')) return;
-        catalogState.query = '';
-        catalogState.gameId = 'all';
-        search.value = '';
-        chips.innerHTML = chipsMarkup();
-        draw();
-        search.focus();
-      });
-
+      renderGameChips();
+      renderStatusChips();
       draw();
-      UI.initAnimations(main);
+      UI.initAnimations(page);
     }
   };
 })(window);

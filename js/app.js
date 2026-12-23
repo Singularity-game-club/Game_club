@@ -1,17 +1,17 @@
-/* Singularity Arena — hash router, application shell and hero background. */
+/* Singularity Arena — hash router, application shell, flows and hero background. */
 (function (global) {
   'use strict';
 
   var App = global.App = global.App || {};
   App.pages = App.pages || {};
-  App.state = App.state || { user: null, route: { name: 'home', path: '/' } };
+  App.state = App.state || {};
   App.state.user = App.state.user || null;
   App.state.route = App.state.route || { name: 'home', path: '/' };
+  App.state.pendingAction = App.state.pendingAction || null;
 
   var routeSequence = 0;
   var eventsBound = false;
   var heroCleanup = null;
-  var mobileCloseTimer = null;
 
   function currentPath() {
     return App.state.route && App.state.route.path ? App.state.route.path : '/';
@@ -34,34 +34,36 @@
     return { name: 'unknown', path: path, params: {} };
   }
 
-  function navLink(href, label, active, extraClass) {
-    return '<a class="nav-link ' + (extraClass || '') + (active ? ' active' : '') + '" href="' + href + '"' + (active ? ' aria-current="page"' : '') + '>' + label + '</a>';
+  function navLink(href, label, active, mobile) {
+    var classes = 'nav-link' + (mobile ? ' mobile-nav-link' : '') + (active ? ' active' : '');
+    return UI.link(label, href, classes, active ? { 'aria-current': 'page' } : {});
   }
 
-  function navigationMarkup(mobile) {
+  function renderNavigation(container, mobile) {
+    UI.clear(container);
     var route = App.state.route || { name: 'home' };
     var user = App.state.user;
     var tournamentActive = route.name === 'tournaments' || route.name === 'tournament';
-    var html = navLink('#/', 'Главная', route.name === 'home', mobile ? 'mobile-nav-link' : '');
-    html += navLink('#/tournaments', 'Турниры', tournamentActive, mobile ? 'mobile-nav-link' : '');
-    if (user && user.role === 'admin') html += navLink('#/admin', 'Админка', route.name === 'admin', mobile ? 'mobile-nav-link' : '');
-    if (user) html += navLink('#/profile', 'Кабинет', route.name === 'profile', mobile ? 'mobile-nav-link' : '');
-    return html;
+    container.appendChild(navLink('#/', 'Главная', route.name === 'home', mobile));
+    container.appendChild(navLink('#/tournaments', 'Турниры', tournamentActive, mobile));
+    if (user && user.role === 'admin') container.appendChild(navLink('#/admin', 'Админка', route.name === 'admin', mobile));
+    if (user) container.appendChild(navLink('#/profile', 'Кабинет', route.name === 'profile', mobile));
   }
 
   function userChip(user) {
-    return '' +
-      '<div class="user-menu">' +
-        '<button type="button" class="user-chip" data-action="toggle-user-menu" aria-expanded="false" aria-haspopup="true">' +
-          UI.avatar(user, 'header-avatar') +
-          '<span class="user-chip-name">' + UI.escapeHtml(user.firstName) + '</span>' +
-          '<span class="chip-chevron" aria-hidden="true">⌄</span>' +
-        '</button>' +
-        '<div class="user-dropdown" hidden>' +
-          '<a href="#/profile">' + UI.icon('user') + 'Кабинет</a>' +
-          '<button type="button" data-action="logout">' + UI.icon('logout') + 'Выйти</button>' +
-        '</div>' +
-      '</div>';
+    var chip = UI.el('button', {
+      className: 'user-chip',
+      attrs: { type: 'button', 'data-action': 'toggle-user-menu', 'aria-expanded': 'false', 'aria-haspopup': 'true' }
+    }, [
+      UI.avatar(user, 'header-avatar'),
+      UI.el('span', { className: 'user-chip-name', text: user.firstName }),
+      UI.el('span', { className: 'chip-chevron', text: '⌄', attrs: { 'aria-hidden': 'true' } })
+    ]);
+    var dropdown = UI.el('div', { className: 'user-dropdown', props: { hidden: true } }, [
+      UI.el('a', { attrs: { href: '#/profile' } }, [UI.icon('user'), 'Кабинет']),
+      UI.el('button', { attrs: { type: 'button', 'data-action': 'logout' } }, [UI.icon('logout'), 'Выйти'])
+    ]);
+    return UI.el('div', { className: 'user-menu' }, [chip, dropdown]);
   }
 
   function renderHeader() {
@@ -71,16 +73,31 @@
     var mobileAuth = document.getElementById('mobile-auth');
     if (!desktopNav || !headerAuth || !mobileNav || !mobileAuth) return;
     var user = App.state.user;
-    desktopNav.innerHTML = navigationMarkup(false);
-    mobileNav.innerHTML = navigationMarkup(true);
+    renderNavigation(desktopNav, false);
+    renderNavigation(mobileNav, true);
+    UI.clear(headerAuth);
+    UI.clear(mobileAuth);
     if (user) {
-      headerAuth.innerHTML = userChip(user);
-      mobileAuth.innerHTML = '' +
-        '<div class="mobile-user">' + UI.avatar(user) + '<div><strong>' + UI.escapeHtml(user.firstName + ' ' + user.lastName) + '</strong><span>@' + UI.escapeHtml(user.login) + '</span></div></div>' +
-        '<button type="button" class="btn btn-ghost mobile-login-button" data-action="logout">' + UI.icon('logout') + 'Выйти</button>';
+      headerAuth.appendChild(userChip(user));
+      var mobileUser = UI.el('div', { className: 'mobile-user' }, [
+        UI.avatar(user),
+        UI.el('div', {}, [
+          UI.el('strong', { text: user.firstName + ' ' + user.lastName }),
+          UI.el('span', { text: '@' + user.login })
+        ])
+      ]);
+      mobileAuth.append(mobileUser, UI.el('button', {
+        className: 'btn btn-ghost mobile-login-button',
+        attrs: { type: 'button', 'data-action': 'logout' }
+      }, [UI.icon('logout'), 'Выйти']));
     } else {
-      headerAuth.innerHTML = '<button type="button" class="btn btn-ghost login-button" data-action="login">Войти</button>';
-      mobileAuth.innerHTML = '<button type="button" class="btn btn-primary mobile-login-button" data-action="login">Войти ' + UI.icon('arrow') + '</button><p class="mobile-auth-hint">Аккаунты выдаёт администрация платформы</p>';
+      headerAuth.appendChild(UI.el('button', {
+        className: 'btn btn-ghost login-button', text: 'Войти', attrs: { type: 'button', 'data-action': 'login' }
+      }));
+      mobileAuth.append(
+        UI.el('button', { className: 'btn btn-primary mobile-login-button', attrs: { type: 'button', 'data-action': 'login' } }, ['Войти ', UI.icon('arrow')]),
+        UI.el('p', { className: 'mobile-auth-hint', text: 'Аккаунты выдаёт администрация платформы' })
+      );
     }
   }
 
@@ -94,10 +111,6 @@
     var scrim = document.getElementById('mobile-scrim');
     var burger = document.getElementById('burger');
     if (!panel || !scrim || !burger) return;
-    if (mobileCloseTimer) {
-      clearTimeout(mobileCloseTimer);
-      mobileCloseTimer = null;
-    }
     if (open) {
       scrim.hidden = false;
       panel.classList.add('open');
@@ -119,26 +132,18 @@
     }
   }
 
-  function closeMobile() {
-    setMobile(false);
-  }
+  function closeMobile() { setMobile(false); }
 
   function goHome() {
-    if (global.location.hash === '#/' || global.location.hash === '') {
-      App.renderRoute();
-    } else {
-      App.navigate('#/');
-    }
+    if (global.location.hash === '#/' || global.location.hash === '') App.renderRoute();
+    else App.navigate('#/');
   }
 
   async function logout() {
-    try {
-      await Auth.logout();
-    } catch (error) {
-      UI.toast(error.message || 'Не удалось выйти', 'error');
-      return;
-    }
+    try { await Auth.logout(); }
+    catch (error) { UI.toast(UI.errorMessage(error, 'Не удалось выйти'), 'error'); return; }
     App.state.user = null;
+    App.state.pendingAction = null;
     closeMobile();
     closeUserDropdown();
     renderHeader();
@@ -149,33 +154,47 @@
   function openLogin(options) {
     options = options || {};
     var redirect = options.redirect || null;
-    var content = '' +
-      '<form id="login-form" class="login-form" novalidate>' +
-        '<div class="form-field"><label for="login-input">Логин</label><input id="login-input" name="login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></div>' +
-        '<div class="form-field"><label for="password-input">Пароль</label><div class="password-input-wrap"><input id="password-input" name="password" type="password" autocomplete="current-password" required><button type="button" class="eye-toggle" aria-label="Показать пароль" aria-pressed="false">' + UI.icon('eye') + '</button></div></div>' +
-        '<p class="login-error" id="login-error" role="alert" hidden>Неверный логин или пароль</p>' +
-        '<button type="submit" class="btn btn-primary btn-large login-submit">Войти ' + UI.icon('arrow') + '</button>' +
-        '<p class="login-hint">Аккаунты выдаёт администрация платформы</p>' +
-      '</form>';
-    var modal = UI.openModal({ title: 'Вход в Singularity Arena', content: content, className: 'login-modal' });
-    var form = modal.element.querySelector('#login-form');
-    var loginInput = form.elements.login;
-    var passwordInput = form.elements.password;
-    var errorElement = form.querySelector('#login-error');
-    var submit = form.querySelector('.login-submit');
-    var eyeButton = form.querySelector('.eye-toggle');
-
-    eyeButton.addEventListener('click', function () {
+    var form = UI.el('form', { className: 'login-form', attrs: { novalidate: 'novalidate' } });
+    var loginInput = UI.el('input', {
+      attrs: { id: 'login-input', name: 'login', type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: 'required', autofocus: 'autofocus' }
+    });
+    var passwordInput = UI.el('input', {
+      attrs: { id: 'password-input', name: 'password', type: 'password', autocomplete: 'current-password', required: 'required' }
+    });
+    var eyeButton = UI.button('', 'eye-toggle', function () {
       var show = passwordInput.type === 'password';
       passwordInput.type = show ? 'text' : 'password';
       eyeButton.setAttribute('aria-pressed', String(show));
       eyeButton.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
-      eyeButton.innerHTML = UI.icon(show ? 'eyeOff' : 'eye');
+      UI.clear(eyeButton);
+      eyeButton.appendChild(UI.icon(show ? 'eyeOff' : 'eye'));
       passwordInput.focus();
+    }, { 'aria-label': 'Показать пароль', 'aria-pressed': 'false' });
+    eyeButton.appendChild(UI.icon('eye'));
+    var errorElement = UI.el('p', { className: 'login-error', text: 'Неверный логин или пароль', attrs: { role: 'alert' }, props: { hidden: true } });
+    var submit = UI.button('Войти', 'btn btn-primary btn-large login-submit', null, { type: 'submit' });
+    submit.appendChild(UI.icon('arrow'));
+    form.append(
+      UI.el('div', { className: 'form-field' }, [UI.el('label', { attrs: { for: 'login-input' }, text: 'Логин' }), loginInput]),
+      UI.el('div', { className: 'form-field' }, [
+        UI.el('label', { attrs: { for: 'password-input' }, text: 'Пароль' }),
+        UI.el('div', { className: 'password-input-wrap' }, [passwordInput, eyeButton])
+      ]),
+      errorElement,
+      submit,
+      UI.el('p', { className: 'login-hint', text: 'Аккаунты выдаёт администрация платформы' })
+    );
+    var modal = UI.openModal({
+      title: 'Вход в Singularity Arena',
+      content: form,
+      className: 'login-modal',
+      onClose: function () { if (!App.state.user) App.state.pendingAction = null; }
     });
-
+    var loginError = form.querySelector('#login-error');
+    loginError = errorElement;
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
+      if (submit.disabled) return;
       errorElement.hidden = true;
       form.classList.remove('shake');
       submit.disabled = true;
@@ -191,7 +210,7 @@
         else App.renderRoute();
       } catch (error) {
         if (!modal.element.isConnected) return;
-        errorElement.textContent = error.code === 'INVALID_CREDENTIALS' ? 'Неверный логин или пароль' : (error.message || 'Не удалось войти');
+        errorElement.textContent = UI.errorMessage(error, 'Не удалось войти');
         errorElement.hidden = false;
         form.classList.remove('shake');
         void form.offsetWidth;
@@ -201,11 +220,180 @@
       } finally {
         if (modal.element.isConnected) {
           submit.disabled = false;
-          submit.innerHTML = 'Войти ' + UI.icon('arrow');
+          UI.clear(submit);
+          submit.append(document.createTextNode('Войти '), UI.icon('arrow'));
         }
       }
     });
     setTimeout(function () { loginInput.focus(); }, 0);
+  }
+
+  function requestApplication(tournamentId) {
+    if (!tournamentId) return;
+    if (!App.state.user) {
+      App.state.pendingAction = { type: 'apply', tournamentId: tournamentId };
+      openLogin({ redirect: global.location.hash || '#/' });
+      return;
+    }
+    App.openApplication(tournamentId);
+  }
+
+  async function consumePendingAction(sequence) {
+    var action = App.state.pendingAction;
+    if (!action || !App.state.user || (sequence !== undefined && sequence !== routeSequence)) return;
+    App.state.pendingAction = null;
+    if (action.type === 'apply') {
+      try { await App.openApplication(action.tournamentId); }
+      catch (error) { UI.toast(UI.errorMessage(error, 'Не удалось открыть заявку'), 'error'); }
+    }
+  }
+
+  function applicationError(tournament, user, applications) {
+    var mine = applications.find(function (application) {
+      return application.accountLogin === user.login && (application.status === 'pending' || application.status === 'approved');
+    });
+    if (mine) return 'У вас уже есть активная заявка на этот турнир';
+    if (tournament.status === 'soon') return 'Регистрация скоро откроется';
+    if (tournament.status === 'live') return 'Регистрация на этот турнир закрыта';
+    if (tournament.status === 'finished') return 'Турнир завершён';
+    var approved = applications.filter(function (application) { return application.status === 'approved'; }).length;
+    if (approved >= Number(tournament.maxSlots)) return 'Все слоты заняты';
+    return '';
+  }
+
+  async function openApplication(tournamentId) {
+    var user = App.state.user;
+    if (!user) { requestApplication(tournamentId); return; }
+    var tournament = await Data.tournaments.get(tournamentId);
+    if (!tournament) { UI.toast('Турнир не найден', 'error'); return; }
+    var applications = await Data.applications.list({ tournamentId: tournamentId });
+    var blocked = applicationError(tournament, user, applications);
+    if (blocked) { UI.toast(blocked, blocked === 'Все слоты заняты' ? 'error' : 'info'); return; }
+    var form = UI.el('form', { className: 'application-form', attrs: { novalidate: 'novalidate' } });
+    var errorElement = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
+    var teamInput = null;
+    var rosterInput = null;
+    var teamError = null;
+    var rosterError = null;
+    if (tournament.format === '1v1') {
+      form.appendChild(UI.el('p', { className: 'application-identity', text: 'Вы участвуете как ' + user.firstName + ' ' + user.lastName + ', ' + user.grade + ' класс' }));
+    } else {
+      teamInput = UI.el('input', { attrs: { id: 'application-team-name', name: 'teamName', type: 'text', required: 'required', maxlength: '24' } });
+      rosterInput = UI.el('textarea', { attrs: { id: 'application-roster', name: 'roster', required: 'required', rows: '4' } });
+      teamError = UI.el('small', { className: 'field-error', props: { hidden: true } });
+      rosterError = UI.el('small', { className: 'field-error', props: { hidden: true } });
+      form.append(
+        UI.el('div', { className: 'form-field' }, [
+          UI.el('label', { attrs: { for: 'application-team-name' }, text: 'Название команды' }), teamInput, teamError
+        ]),
+        UI.el('div', { className: 'form-field' }, [
+          UI.el('label', { attrs: { for: 'application-roster' }, text: 'Состав команды' }), rosterInput,
+          UI.el('small', { className: 'form-hint', text: 'ФИО участников через запятую, включая вас' }), rosterError
+        ])
+      );
+      var validate = function (showEmpty) {
+        var teamValid = teamInput.value.trim().length >= 2 && teamInput.value.trim().length <= 24;
+        var rosterValid = rosterInput.value.trim().length > 0 && rosterInput.value.split(',').every(function (part) { return part.trim().length > 0; });
+        teamError.textContent = teamValid ? '' : 'Название должно содержать от 2 до 24 символов';
+        teamError.hidden = teamValid || (!showEmpty && !teamInput.value);
+        rosterError.textContent = rosterValid ? '' : 'Укажите ФИО участников через запятую';
+        rosterError.hidden = rosterValid || (!showEmpty && !rosterInput.value);
+        return teamValid && rosterValid;
+      };
+      teamInput.addEventListener('input', function () { validate(false); });
+      rosterInput.addEventListener('input', function () { validate(false); });
+      form._validateApplication = function () { return validate(true); };
+    }
+    var submit = UI.button(tournament.format === '1v1' ? 'Подать заявку' : 'Отправить заявку', 'btn btn-primary btn-large', null, { type: 'submit' });
+    form.append(errorElement, submit);
+    var modal = UI.openModal({ title: 'Заявка на ' + tournament.title, content: form, className: 'application-modal' });
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (form._validateApplication && !form._validateApplication()) return;
+      errorElement.hidden = true;
+      submit.disabled = true;
+      try {
+        var payload = { tournamentId: tournament.id, accountLogin: user.login, status: 'pending' };
+        if (teamInput && rosterInput) {
+          payload.teamName = teamInput.value.trim();
+          payload.roster = rosterInput.value.trim();
+        }
+        await Data.applications.create(payload);
+        modal.close();
+        UI.toast('Заявка отправлена', 'success');
+        await App.renderRoute();
+      } catch (error) {
+        errorElement.textContent = UI.errorMessage(error, 'Не удалось отправить заявку');
+        errorElement.hidden = false;
+      } finally {
+        if (modal.element.isConnected) submit.disabled = false;
+      }
+    });
+  }
+
+  function cloneRecord(record) { return JSON.parse(JSON.stringify(record)); }
+
+  async function withdrawApplication(application) {
+    if (!application || application.status !== 'pending') return;
+    var accepted = await UI.confirmDialog({
+      title: 'Отозвать заявку?',
+      message: 'Заявка будет удалена. Вы сможете отменить действие в течение 5 секунд.',
+      confirmText: 'Отозвать',
+      danger: true
+    });
+    if (!accepted) return;
+    var snapshot = cloneRecord(application);
+    await Data.applications.remove(application.id);
+    UI.toast('Заявка отозвана', 'info', 5000, {
+      label: 'Отменить',
+      onClick: async function () {
+        await Data._internal.restoreApplication(snapshot);
+        UI.toast('Заявка восстановлена', 'success');
+        await App.renderRoute();
+      }
+    });
+    await App.renderRoute();
+  }
+
+  async function moderateApplication(application, status) {
+    if (!application) return false;
+    if (status === 'approved') {
+      var tournament = await Data.tournaments.get(application.tournamentId);
+      if (!tournament) { UI.toast('Турнир не найден', 'error'); return false; }
+      var approved = await Data._internal.countApproved(application.tournamentId);
+      if (approved >= Number(tournament.maxSlots)) { UI.toast('Все слоты заняты', 'error'); return false; }
+      await Data.applications.update(application.id, { status: 'approved' });
+      UI.toast('Заявка одобрена', 'success');
+    } else if (status === 'rejected') {
+      var snapshot = cloneRecord(application);
+      await Data.applications.update(application.id, { status: 'rejected' });
+      UI.toast('Заявка отклонена', 'info', 5000, {
+        label: 'Отменить',
+        onClick: async function () {
+          await Data._internal.restoreApplication(snapshot);
+          UI.toast('Заявка восстановлена', 'success');
+          await App.renderRoute();
+        }
+      });
+    } else if (status === 'pending') {
+      await Data.applications.update(application.id, { status: 'pending' });
+      UI.toast('Заявка возвращена в ожидание', 'success');
+    } else return false;
+    await App.renderRoute();
+    return true;
+  }
+
+  async function changeTournamentStatus(tournamentId, status) {
+    var tournament = await Data.tournaments.get(tournamentId);
+    if (!tournament) { UI.toast('Турнир не найден', 'error'); return; }
+    await Data.tournaments.update(tournamentId, { status: status });
+    UI.toast('Статус турнира обновлён', 'success');
+    if (status === 'live') {
+      var approved = await Data._internal.countApproved(tournamentId);
+      if (approved < 2) UI.toast('Мало участников для сетки', 'warning');
+    }
+    await App.renderRoute();
   }
 
   function scrollToSection(id) {
@@ -224,11 +412,7 @@
         openLogin({ redirect: actionElement.getAttribute('data-redirect') || null });
         return;
       }
-      if (action === 'logout') {
-        event.preventDefault();
-        logout();
-        return;
-      }
+      if (action === 'logout') { event.preventDefault(); logout(); return; }
       if (action === 'toggle-user-menu') {
         event.preventDefault();
         var dropdown = actionElement.parentElement.querySelector('.user-dropdown');
@@ -243,21 +427,8 @@
         setMobile(!document.getElementById('mobile-panel').classList.contains('open'));
         return;
       }
-      if (action === 'close-mobile') {
-        event.preventDefault();
-        closeMobile();
-        return;
-      }
-      if (action === 'stage2-apply') {
-        event.preventDefault();
-        UI.toast('Заявки откроются на этапе 2', 'info');
-        return;
-      }
-      if (action === 'retry') {
-        event.preventDefault();
-        App.renderRoute();
-        return;
-      }
+      if (action === 'close-mobile') { event.preventDefault(); closeMobile(); return; }
+      if (action === 'retry') { event.preventDefault(); App.renderRoute(); return; }
     }
     var scrollLink = event.target.closest('[data-scroll-to]');
     if (scrollLink) {
@@ -266,19 +437,14 @@
       if (currentPath() !== '/') {
         App.navigate('#/');
         setTimeout(function () { scrollToSection(id); }, 350);
-      } else {
-        scrollToSection(id);
-      }
+      } else scrollToSection(id);
       return;
     }
     if (!event.target.closest('.user-menu')) closeUserDropdown();
   }
 
   function handleGlobalKeydown(event) {
-    if (event.key === 'Escape') {
-      closeMobile();
-      closeUserDropdown();
-    }
+    if (event.key === 'Escape') { closeMobile(); closeUserDropdown(); }
   }
 
   function bindEvents() {
@@ -296,7 +462,12 @@
   function renderError(error) {
     var main = document.getElementById('app');
     if (!main) return;
-    main.innerHTML = '<section class="page-shell page-width"><div class="error-page">' + UI.emptyState('!', 'Что-то пошло не так', error && error.message ? error.message : 'Попробуйте обновить страницу.', '<button type="button" class="btn btn-primary" data-action="retry">Повторить</button>') + '</div></section>';
+    UI.clear(main);
+    var retry = UI.button('Повторить', 'btn btn-primary', function () { App.renderRoute(); }, { 'data-action': 'retry' });
+    var section = UI.el('section', { className: 'page-shell page-width' }, [
+      UI.el('div', { className: 'error-page' }, [UI.emptyState('!', 'Что-то пошло не так', UI.errorMessage(error, 'Попробуйте обновить страницу.'), retry)])
+    ]);
+    main.appendChild(section);
     UI.initAnimations(main);
   }
 
@@ -331,9 +502,8 @@
       await page.render({ params: route.params, user: user, route: route });
       if (sequence !== routeSequence) return;
       renderHeader();
-      if (typeof global.scrollTo === 'function') {
-        global.scrollTo({ top: 0, behavior: 'auto' });
-      }
+      if (typeof global.scrollTo === 'function') global.scrollTo({ top: 0, behavior: 'auto' });
+      await consumePendingAction(sequence);
     } catch (error) {
       if (sequence === routeSequence) renderError(error);
     }
@@ -347,13 +517,15 @@
   App.openLogin = openLogin;
   App.logout = logout;
   App.refresh = App.renderRoute;
+  App.requestApplication = requestApplication;
+  App.openApplication = openApplication;
+  App.withdrawApplication = withdrawApplication;
+  App.moderateApplication = moderateApplication;
+  App.changeTournamentStatus = changeTournamentStatus;
 
   // Hero canvas: stars, an accretion ring and three Lissajous light orbs.
   App.stopHeroBackground = function () {
-    if (heroCleanup) {
-      heroCleanup();
-      heroCleanup = null;
-    }
+    if (heroCleanup) { heroCleanup(); heroCleanup = null; }
   };
 
   App.initHeroBackground = function () {
@@ -364,146 +536,61 @@
     if (!context) return;
     var motionQuery = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
     var reduced = motionQuery ? motionQuery.matches : false;
-    var width = 1;
-    var height = 1;
-    var ratio = 1;
-    var frameRequest = null;
-    var running = false;
+    var width = 1, height = 1, ratio = 1, frameRequest = null, running = false, disposed = false;
     var stars = [];
-    var disposed = false;
-
     function makeStars() {
       stars = [];
-      for (var index = 0; index < 120; index += 1) {
-        stars.push({
-          x: Math.random(),
-          y: Math.random(),
-          radius: 0.45 + Math.random() * 1.35,
-          seed: Math.random() * Math.PI * 2,
-          speed: 0.45 + Math.random() * 1.2
-        });
-      }
+      for (var index = 0; index < 120; index += 1) stars.push({ x: Math.random(), y: Math.random(), radius: 0.45 + Math.random() * 1.35, seed: Math.random() * Math.PI * 2, speed: 0.45 + Math.random() * 1.2 });
     }
-
     function drawOrb(time, index) {
       var x = width * (0.5 + 0.37 * Math.sin(time * (0.075 + index * 0.012) + index * 2.1));
       var y = height * (0.5 + 0.31 * Math.cos(time * (0.09 + index * 0.01) + index * 1.7));
       var radius = Math.min(width, height) * (0.12 + index * 0.025);
-      var colors = [
-        ['rgba(124,58,237,0.24)', 'rgba(124,58,237,0)'],
-        ['rgba(34,211,238,0.18)', 'rgba(34,211,238,0)'],
-        ['rgba(232,121,249,0.16)', 'rgba(232,121,249,0)']
-      ];
+      var colors = [['rgba(124,58,237,0.24)', 'rgba(124,58,237,0)'], ['rgba(34,211,238,0.18)', 'rgba(34,211,238,0)'], ['rgba(232,121,249,0.16)', 'rgba(232,121,249,0)']];
       var gradient = context.createRadialGradient(x, y, 0, x, y, radius);
-      gradient.addColorStop(0, colors[index][0]);
-      gradient.addColorStop(1, colors[index][1]);
-      context.fillStyle = gradient;
-      context.beginPath();
-      context.arc(x, y, radius, 0, Math.PI * 2);
-      context.fill();
+      gradient.addColorStop(0, colors[index][0]); gradient.addColorStop(1, colors[index][1]);
+      context.fillStyle = gradient; context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fill();
     }
-
     function draw(timestamp) {
       var time = reduced ? 0 : timestamp / 1000;
       context.clearRect(0, 0, width, height);
       stars.forEach(function (star) {
         var twinkle = reduced ? 0.65 : 0.28 + 0.62 * ((Math.sin(time * star.speed + star.seed) + 1) / 2);
-        context.globalAlpha = twinkle;
-        context.fillStyle = star.seed > Math.PI ? '#22D3EE' : '#F1EEFF';
-        context.beginPath();
-        context.arc(star.x * width, star.y * height, star.radius, 0, Math.PI * 2);
-        context.fill();
+        context.globalAlpha = twinkle; context.fillStyle = star.seed > Math.PI ? '#22D3EE' : '#F1EEFF';
+        context.beginPath(); context.arc(star.x * width, star.y * height, star.radius, 0, Math.PI * 2); context.fill();
       });
       context.globalAlpha = 1;
-      var base = Math.min(width, height);
-      var centerX = width * (width < 600 ? 0.7 : 0.74);
-      var centerY = height * 0.49;
-      context.save();
-      context.translate(centerX, centerY);
-      context.rotate(reduced ? -0.22 : -0.22 + time * 0.035);
+      var base = Math.min(width, height), centerX = width * (width < 600 ? 0.7 : 0.74), centerY = height * 0.49;
+      context.save(); context.translate(centerX, centerY); context.rotate(reduced ? -0.22 : -0.22 + time * 0.035);
       var ringGradient = context.createLinearGradient(-base * 0.42, 0, base * 0.42, 0);
-      ringGradient.addColorStop(0, '#7C3AED');
-      ringGradient.addColorStop(0.5, '#22D3EE');
-      ringGradient.addColorStop(1, '#E879F9');
-      context.strokeStyle = ringGradient;
-      context.lineWidth = Math.max(2, base * 0.007);
-      context.shadowColor = '#7C3AED';
-      context.shadowBlur = 22;
-      context.beginPath();
-      context.ellipse(0, 0, base * 0.34, base * 0.115, -0.18, 0, Math.PI * 2);
-      context.stroke();
-      context.globalAlpha = 0.32;
-      context.lineWidth = 1;
-      context.beginPath();
-      context.ellipse(0, 0, base * 0.39, base * 0.145, -0.18, 0, Math.PI * 2);
-      context.stroke();
-      context.restore();
-      context.globalAlpha = 1;
+      ringGradient.addColorStop(0, '#7C3AED'); ringGradient.addColorStop(0.5, '#22D3EE'); ringGradient.addColorStop(1, '#E879F9');
+      context.strokeStyle = ringGradient; context.lineWidth = Math.max(2, base * 0.007); context.shadowColor = '#7C3AED'; context.shadowBlur = 22;
+      context.beginPath(); context.ellipse(0, 0, base * 0.34, base * 0.115, -0.18, 0, Math.PI * 2); context.stroke();
+      context.globalAlpha = 0.32; context.lineWidth = 1; context.beginPath(); context.ellipse(0, 0, base * 0.39, base * 0.145, -0.18, 0, Math.PI * 2); context.stroke(); context.restore(); context.globalAlpha = 1;
       for (var index = 0; index < 3; index += 1) drawOrb(time, index);
     }
-
-    function loop(timestamp) {
-      if (!running || disposed) return;
-      draw(timestamp);
-      frameRequest = global.requestAnimationFrame(loop);
-    }
-
-    function stopFrame() {
-      running = false;
-      if (frameRequest !== null && global.cancelAnimationFrame) global.cancelAnimationFrame(frameRequest);
-      frameRequest = null;
-    }
-
+    function loop(timestamp) { if (!running || disposed) return; draw(timestamp); frameRequest = global.requestAnimationFrame(loop); }
+    function stopFrame() { running = false; if (frameRequest !== null && global.cancelAnimationFrame) global.cancelAnimationFrame(frameRequest); frameRequest = null; }
     function start() {
       if (disposed) return;
-      if (reduced || document.hidden) {
-        stopFrame();
-        draw(0);
-        return;
-      }
+      if (reduced || document.hidden) { stopFrame(); draw(0); return; }
       if (running) return;
-      running = true;
-      frameRequest = global.requestAnimationFrame(loop);
+      running = true; frameRequest = global.requestAnimationFrame(loop);
     }
-
     function resize() {
       if (disposed) return;
-      var rect = canvas.getBoundingClientRect();
-      width = Math.max(1, rect.width || canvas.clientWidth || 1);
-      height = Math.max(1, rect.height || canvas.clientHeight || 1);
-      ratio = Math.min(global.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      draw(0);
+      var rect = canvas.getBoundingClientRect(); width = Math.max(1, rect.width || canvas.clientWidth || 1); height = Math.max(1, rect.height || canvas.clientHeight || 1);
+      ratio = Math.min(global.devicePixelRatio || 1, 2); canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); context.setTransform(ratio, 0, 0, ratio, 0, 0); draw(0);
     }
-
-    function visibilityChanged() {
-      if (document.hidden) stopFrame();
-      else start();
-    }
-
-    function motionChanged() {
-      reduced = motionQuery.matches;
-      if (reduced) {
-        stopFrame();
-        draw(0);
-      } else start();
-    }
-
-    makeStars();
-    resize();
-    global.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', visibilityChanged);
+    function visibilityChanged() { if (document.hidden) stopFrame(); else start(); }
+    function motionChanged() { reduced = motionQuery.matches; if (reduced) { stopFrame(); draw(0); } else start(); }
+    makeStars(); resize(); global.addEventListener('resize', resize); document.addEventListener('visibilitychange', visibilityChanged);
     if (motionQuery) {
       if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', motionChanged);
       else if (typeof motionQuery.addListener === 'function') motionQuery.addListener(motionChanged);
     }
     heroCleanup = function () {
-      disposed = true;
-      stopFrame();
-      global.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', visibilityChanged);
+      disposed = true; stopFrame(); global.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', visibilityChanged);
       if (motionQuery) {
         if (typeof motionQuery.removeEventListener === 'function') motionQuery.removeEventListener('change', motionChanged);
         else if (typeof motionQuery.removeListener === 'function') motionQuery.removeListener(motionChanged);
@@ -513,10 +600,7 @@
   };
 
   async function init() {
-    bindEvents();
-    setMobile(false);
-    renderHeader();
-    await App.renderRoute();
+    bindEvents(); setMobile(false); renderHeader(); await App.renderRoute();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

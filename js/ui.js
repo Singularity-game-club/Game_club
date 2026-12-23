@@ -1,4 +1,4 @@
-/* Singularity Arena — reusable UI components and interaction helpers. */
+/* Singularity Arena — DOM-based reusable UI components. */
 (function (global) {
   'use strict';
 
@@ -6,19 +6,98 @@
   var revealObserver = null;
   var countObserver = null;
   var activeModal = null;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
 
-  function escapeHtml(value) {
-    return String(value === undefined || value === null ? '' : value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
+  function el(tag, options, children) {
+    options = options || {};
+    var node = document.createElement(tag);
+    if (options.id) node.id = options.id;
+    if (options.className || options.class) node.className = options.className || options.class;
+    if (options.text !== undefined && options.text !== null) node.textContent = String(options.text);
+    if (options.attrs) {
+      Object.keys(options.attrs).forEach(function (key) {
+        var value = options.attrs[key];
+        if (value !== undefined && value !== null) node.setAttribute(key, String(value));
+      });
+    }
+    if (options.dataset) {
+      Object.keys(options.dataset).forEach(function (key) {
+        if (options.dataset[key] !== undefined && options.dataset[key] !== null) {
+          node.setAttribute('data-' + key.replace(/[A-Z]/g, function (letter) { return '-' + letter.toLowerCase(); }), String(options.dataset[key]));
+        }
+      });
+    }
+    if (options.style) {
+      if (typeof options.style === 'string') node.style.cssText = options.style;
+      else Object.keys(options.style).forEach(function (key) { node.style.setProperty(key, options.style[key]); });
+    }
+    if (options.props) Object.keys(options.props).forEach(function (key) { node[key] = options.props[key]; });
+    if (options.on) {
+      Object.keys(options.on).forEach(function (eventName) {
+        if (typeof options.on[eventName] === 'function') node.addEventListener(eventName, options.on[eventName]);
+      });
+    }
+    var childList = children === undefined ? (options.children || []) : children;
+    if (!Array.isArray(childList)) childList = [childList];
+    childList.forEach(function (child) {
+      if (child === undefined || child === null) return;
+      node.appendChild(child && child.nodeType ? child : document.createTextNode(String(child)));
+    });
+    return node;
+  }
+
+  function clear(node) {
+    if (!node) return node;
+    while (node.firstChild) node.removeChild(node.firstChild);
+    return node;
+  }
+
+  function button(label, className, onClick, attrs) {
+    var options = {
+      className: className || 'btn',
+      text: label,
+      attrs: Object.assign({ type: 'button' }, attrs || {})
+    };
+    if (onClick) options.on = { click: onClick };
+    return el('button', options);
+  }
+
+  function link(label, href, className, attrs) {
+    return el('a', {
+      className: className || '',
+      text: label,
+      attrs: Object.assign({ href: href }, attrs || {})
+    });
   }
 
   function safeColor(value, fallback) {
     var color = String(value || '');
     return /^#[0-9a-f]{3,8}$/i.test(color) ? color : (fallback || '#7C3AED');
+  }
+
+  function errorMessage(error, fallback) {
+    var code = error && error.code;
+    var codeMessages = {
+      DUPLICATE_APPLICATION: 'У вас уже есть активная заявка на этот турнир',
+      SLOT_LIMIT: 'Все слоты заняты',
+      INVALID_CREDENTIALS: 'Неверный логин или пароль',
+      INVALID_OLD_PASSWORD: 'Неверный старый пароль',
+      PASSWORD_TOO_SHORT: 'Новый пароль должен содержать не менее 6 символов',
+      PASSWORD_MISMATCH: 'Пароли не совпадают',
+      NOT_AUTHENTICATED: 'Войдите, чтобы продолжить'
+    };
+    if (code && codeMessages[code]) return codeMessages[code];
+    var message = error && error.message ? String(error.message) : '';
+    var knownMessages = {
+      'Tournament not found': 'Турнир не найден',
+      'Application not found': 'Заявка не найдена',
+      'Account not found': 'Аккаунт не найден',
+      'Tournament and account are required': 'Турнир и аккаунт обязательны',
+      'Active application already exists': 'У вас уже есть активная заявка на этот турнир'
+    };
+    if (knownMessages[message]) return knownMessages[message];
+    if (message && /[\u0400-\u04ff]/.test(message)) return message;
+    return fallback || 'Не удалось выполнить действие';
   }
 
   function initials(person) {
@@ -37,31 +116,30 @@
       firstName = nameParts.shift() || '';
       lastName = nameParts.join(' ');
     }
-    var result = (firstName.charAt(0) + lastName.charAt(0)).toUpperCase();
-    return result || 'SA';
+    return (firstName.charAt(0) + lastName.charAt(0)).toUpperCase() || 'SA';
   }
 
   function avatarStyle(login) {
     var value = String(login || '');
     var hash = 0;
-    for (var index = 0; index < value.length; index += 1) {
-      hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
-    }
+    for (var index = 0; index < value.length; index += 1) hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
     var palettes = [
-      ['#7C3AED', '#22D3EE'],
-      ['#E879F9', '#7C3AED'],
-      ['#22D3EE', '#7C3AED'],
-      ['#A3E635', '#22D3EE'],
-      ['#FBBF24', '#E879F9'],
-      ['#A855F7', '#E879F9']
+      ['#7C3AED', '#22D3EE'], ['#E879F9', '#7C3AED'], ['#22D3EE', '#7C3AED'],
+      ['#A3E635', '#22D3EE'], ['#FBBF24', '#E879F9'], ['#A855F7', '#E879F9']
     ];
     var palette = palettes[Math.abs(hash) % palettes.length];
-    return 'background:linear-gradient(135deg,' + palette[0] + ',' + palette[1] + ')';
+    return 'linear-gradient(135deg,' + palette[0] + ',' + palette[1] + ')';
   }
 
   function avatar(person, extraClass) {
     var login = person && person.login ? person.login : (person && person.name ? person.name : '');
-    return '<span class="avatar ' + escapeHtml(extraClass || '') + '" style="' + avatarStyle(login) + '" aria-hidden="true">' + escapeHtml(initials(person)) + '</span>';
+    var node = el('span', {
+      className: 'avatar ' + (extraClass || ''),
+      text: initials(person),
+      attrs: { 'aria-hidden': 'true' },
+      style: { background: avatarStyle(login) }
+    });
+    return node;
   }
 
   var STATUS = {
@@ -76,137 +154,283 @@
 
   function statusBadge(status) {
     var item = STATUS[status] || { label: status || 'Неизвестно', className: 'status-finished' };
-    return '<span class="status-badge ' + item.className + '">' + escapeHtml(item.label) + '</span>';
+    return el('span', { className: 'status-badge ' + item.className, text: item.label });
   }
 
   var MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-  function formatDate(value) {
+  function dateParts(value) {
     var date = new Date(value);
-    if (Number.isNaN(date.getTime())) return 'Дата уточняется';
-    return date.getDate() + ' ' + MONTHS[date.getMonth()];
+    if (Number.isNaN(date.getTime())) return null;
+    return {
+      date: date,
+      day: String(date.getDate()),
+      month: MONTHS[date.getMonth()],
+      time: String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+    };
+  }
+
+  function formatDate(value) {
+    var parts = dateParts(value);
+    return parts ? parts.day + ' ' + parts.month : 'Дата уточняется';
   }
 
   function formatDateTime(value) {
-    var date = new Date(value);
-    if (Number.isNaN(date.getTime())) return 'Дата уточняется';
-    var time = String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
-    return formatDate(value) + ' ' + date.getFullYear() + ', ' + time;
+    var parts = dateParts(value);
+    return parts ? parts.day + ' ' + parts.month + ' ' + parts.date.getFullYear() + ', ' + parts.time : 'Дата уточняется';
   }
 
-  function tournamentCard(tournament, game, approvedCount) {
+  function formatDateTimeShort(value) {
+    var parts = dateParts(value);
+    return parts ? parts.day + ' ' + parts.month + ', ' + parts.time : 'Дата уточняется';
+  }
+
+  function getTournamentAction(tournament, user, applications, approvedCount) {
+    var mine = null;
+    if (user) {
+      var ownApplications = (applications || []).filter(function (application) {
+        return application.tournamentId === tournament.id && application.accountLogin === user.login;
+      });
+      mine = ownApplications.find(function (application) { return application.status === 'pending'; }) ||
+        ownApplications.find(function (application) { return application.status === 'approved'; }) ||
+        ownApplications[ownApplications.length - 1] || null;
+    }
+    if (!user) return { type: 'login', label: 'Войти' };
+    if (tournament.status === 'soon') return { type: 'disabled', label: 'Скоро откроется' };
+    if (tournament.status === 'live') return { type: 'disabled', label: 'Турнир идёт' };
+    if (tournament.status === 'finished') return { type: 'disabled', label: 'Завершён' };
+    if (mine && mine.status === 'approved') return { type: 'approved', label: 'Вы участник', application: mine };
+    if (mine && mine.status === 'pending') return { type: 'pending', label: 'На рассмотрении', application: mine };
+    if (mine && mine.status === 'rejected') return { type: 'apply', label: 'Подать снова', application: mine, rejected: true };
+    if (Number(approvedCount) >= Number(tournament.maxSlots)) return { type: 'disabled', label: 'Мест нет' };
+    return { type: 'apply', label: 'Подать заявку', application: mine || null };
+  }
+
+  function tournamentAction(tournament, user, applications, approvedCount, handlers) {
+    handlers = handlers || {};
+    var action = getTournamentAction(tournament, user, applications, approvedCount);
+    var wrapper = el('div', { className: 'tournament-action' });
+    function run(handler, application) {
+      return function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof handler === 'function') handler(tournament, application || action.application || null);
+      };
+    }
+    if (action.type === 'login') {
+      wrapper.appendChild(button(action.label, 'btn btn-ghost btn-small', run(handlers.onLogin), { 'data-action': 'tournament-login' }));
+    } else if (action.type === 'disabled') {
+      wrapper.appendChild(button(action.label, 'btn btn-ghost btn-small', null, { disabled: 'disabled' }));
+      wrapper.lastChild.disabled = true;
+    } else if (action.type === 'approved') {
+      wrapper.appendChild(el('span', { className: 'participant-badge', text: action.label }));
+    } else if (action.type === 'pending') {
+      wrapper.appendChild(statusBadge('pending'));
+      wrapper.appendChild(button('Отозвать', 'link-button withdraw-link', run(handlers.onWithdraw, action.application), { 'data-action': 'withdraw-application' }));
+    } else {
+      if (action.rejected) wrapper.appendChild(statusBadge('rejected'));
+      wrapper.appendChild(button(action.label, 'btn btn-primary btn-small', run(handlers.onApply), { 'data-action': 'apply-tournament' }));
+    }
+    return wrapper;
+  }
+
+  function progressBar(approved, maxSlots, extraClass) {
+    var max = Number(maxSlots) || 0;
+    var approvedNumber = Math.max(0, Number(approved) || 0);
+    var percent = max ? Math.min(100, Math.round((approvedNumber / max) * 100)) : 0;
+    var bar = el('div', {
+      className: 'slots-progress ' + (extraClass || ''),
+      attrs: {
+        role: 'progressbar', 'aria-label': 'Занятые места', 'aria-valuemin': '0',
+        'aria-valuemax': String(max), 'aria-valuenow': String(approvedNumber)
+      }
+    });
+    bar.appendChild(el('span', { style: { width: percent + '%' } }));
+    return bar;
+  }
+
+  function tournamentCard(tournament, game, approvedCount, options) {
+    options = options || {};
     var color = safeColor(game && game.color, '#7C3AED');
     var emoji = game && game.emoji ? game.emoji : '🎮';
     var gameName = game && game.name ? game.name : 'Игра';
     var maxSlots = Number(tournament.maxSlots) || 0;
     var approved = Math.max(0, Number(approvedCount) || 0);
-    var percent = maxSlots ? Math.min(100, Math.round((approved / maxSlots) * 100)) : 0;
-    var id = encodeURIComponent(tournament.id);
-    return '' +
-      '<a class="tournament-card card reveal" href="#/tournament/' + escapeHtml(id) + '" style="--game-color:' + color + '">' +
-        '<div class="tournament-cover">' +
-          '<span class="tournament-emoji" aria-hidden="true">' + escapeHtml(emoji) + '</span>' +
-          '<span class="cover-orbit" aria-hidden="true"></span>' +
-        '</div>' +
-        '<div class="tournament-card-body">' +
-          '<div class="card-topline">' + statusBadge(tournament.status) + '<span class="format-label">' + escapeHtml(tournament.format) + '</span></div>' +
-          '<h3>' + escapeHtml(tournament.title) + '</h3>' +
-          '<p class="tournament-game">' + escapeHtml(emoji) + ' ' + escapeHtml(gameName) + '</p>' +
-          '<div class="tournament-meta"><span>' + escapeHtml(formatDate(tournament.startDate)) + '</span><span>' + approved + ' / ' + maxSlots + ' слотов</span></div>' +
-          '<div class="slots-progress" role="progressbar" aria-label="Занятые слоты" aria-valuemin="0" aria-valuemax="' + maxSlots + '" aria-valuenow="' + approved + '"><span style="width:' + percent + '%"></span></div>' +
-        '</div>' +
-      '</a>';
+    var card = el('article', {
+      className: 'tournament-card card reveal',
+      dataset: { tournamentId: tournament.id },
+      style: { '--game-color': color }
+    });
+    card.addEventListener('click', function (event) {
+      if (event.target.closest('button, a, input, select, textarea')) return;
+      if (typeof options.onOpen === 'function') options.onOpen(tournament.id);
+      else if (typeof App.navigate === 'function') App.navigate('#/tournament/' + encodeURIComponent(tournament.id));
+    });
+    var cover = el('div', { className: 'tournament-cover' }, [
+      el('span', { className: 'tournament-emoji', text: emoji, attrs: { 'aria-hidden': 'true' } }),
+      el('span', { className: 'cover-pattern', attrs: { 'aria-hidden': 'true' } }),
+      el('span', { className: 'cover-orbit', attrs: { 'aria-hidden': 'true' } })
+    ]);
+    var title = el('h3');
+    title.appendChild(link(tournament.title, '#/tournament/' + encodeURIComponent(tournament.id), 'tournament-title-link'));
+    var body = el('div', { className: 'tournament-card-body' }, [
+      el('div', { className: 'card-topline' }, [statusBadge(tournament.status), el('span', { className: 'format-label', text: tournament.format })]),
+      title,
+      el('p', { className: 'tournament-game', text: emoji + ' ' + gameName }),
+      el('div', { className: 'tournament-meta' }, [
+        el('span', { text: options.shortDate ? formatDate(tournament.startDate) : formatDateTimeShort(tournament.startDate) }),
+        el('span', { text: approved + ' / ' + maxSlots + ' мест' })
+      ]),
+      progressBar(approved, maxSlots)
+    ]);
+    if (options.showAction !== false) {
+      body.appendChild(tournamentAction(tournament, options.user || null, options.applications || [], approved, options.handlers || {}));
+    }
+    card.append(cover, body);
+    return card;
   }
 
   function gameCard(game) {
     var color = safeColor(game.color, '#7C3AED');
     var formats = Array.isArray(game.formats) ? game.formats : [];
-    return '' +
-      '<article class="game-card card reveal" style="--game-color:' + color + '">' +
-        '<div class="game-color-bar"></div>' +
-        '<div class="game-emoji" aria-hidden="true">' + escapeHtml(game.emoji) + '</div>' +
-        '<h3>' + escapeHtml(game.name) + '</h3>' +
-        '<div class="format-list">' + formats.map(function (format) { return '<span>' + escapeHtml(format) + '</span>'; }).join('') + '</div>' +
-      '</article>';
+    var formatList = el('div', { className: 'format-list' });
+    formats.forEach(function (format) { formatList.appendChild(el('span', { text: format })); });
+    return el('article', { className: 'game-card card reveal', style: { '--game-color': color } }, [
+      el('div', { className: 'game-color-bar' }),
+      el('div', { className: 'game-emoji', text: game.emoji, attrs: { 'aria-hidden': 'true' } }),
+      el('h3', { text: game.name }),
+      formatList
+    ]);
   }
 
-  function emptyState(icon, title, text, action) {
-    return '<div class="empty-state card">' +
-      '<div class="empty-state-icon" aria-hidden="true">' + escapeHtml(icon || '◇') + '</div>' +
-      '<h3>' + escapeHtml(title) + '</h3>' +
-      '<p>' + escapeHtml(text || '') + '</p>' +
-      (action || '') +
-    '</div>';
+  function emptyState(iconName, title, text, action) {
+    var iconNode;
+    if (iconName && ICONS[iconName]) iconNode = icon(iconName);
+    else iconNode = el('span', { text: iconName || '◇' });
+    var node = el('div', { className: 'empty-state card' }, [
+      el('div', { className: 'empty-state-icon', attrs: { 'aria-hidden': 'true' } }, [iconNode]),
+      el('h3', { text: title }),
+      el('p', { text: text || '' })
+    ]);
+    if (action) {
+      if (Array.isArray(action)) action.forEach(function (item) { if (item) node.appendChild(item); });
+      else node.appendChild(action);
+    }
+    return node;
   }
 
   var ICONS = {
-    user: '<path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/>',
-    trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/>',
-    gamepad: '<path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.1L2 15.5a3 3 0 0 0 5.2 2.6L9 16h6l1.8 2.1a3 3 0 0 0 5.2-2.6l-.8-7.4A4 4 0 0 0 17.3 5Z"/>',
-    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-    logout: '<path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/>',
-    reset: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>',
-    check: '<path d="m5 12 4 4L19 6"/>',
-    close: '<path d="m6 6 12 12M18 6 6 18"/>',
-    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
-    eyeOff: '<path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.8M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10 10 0 0 0 4.1-.9"/>',
-    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
-    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/>',
-    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>'
+    user: [['path', { d: 'M20 21a8 8 0 0 0-16 0' }], ['circle', { cx: '12', cy: '7', r: '4' }]],
+    trophy: [['path', { d: 'M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z' }], ['path', { d: 'M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4' }]],
+    gamepad: [['path', { d: 'M6 11h4M8 9v4M15 12h.01M18 10h.01' }], ['path', { d: 'M17.3 5H6.7a4 4 0 0 0-3.9 3.1L2 15.5a3 3 0 0 0 5.2 2.6L9 16h6l1.8 2.1a3 3 0 0 0 5.2-2.6l-.8-7.4A4 4 0 0 0 17.3 5Z' }]],
+    arrow: [['path', { d: 'M5 12h14M13 6l6 6-6 6' }]],
+    search: [['circle', { cx: '11', cy: '11', r: '7' }], ['path', { d: 'm20 20-4-4' }]],
+    logout: [['path', { d: 'M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4' }]],
+    reset: [['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }], ['path', { d: 'M3 3v5h5' }]],
+    plus: [['path', { d: 'M12 5v14M5 12h14' }]],
+    check: [['path', { d: 'm5 12 4 4L19 6' }]],
+    close: [['path', { d: 'm6 6 12 12M18 6 6 18' }]],
+    eye: [['path', { d: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z' }], ['circle', { cx: '12', cy: '12', r: '3' }]],
+    eyeOff: [['path', { d: 'm3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.8M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10 10 0 0 0 4.1-.9' }]],
+    shield: [['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z' }], ['path', { d: 'm9 12 2 2 4-4' }]],
+    calendar: [['rect', { x: '3', y: '5', width: '18', height: '16', rx: '2' }], ['path', { d: 'M16 3v4M8 3v4M3 11h18' }]],
+    users: [['path', { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }], ['circle', { cx: '9', cy: '7', r: '4' }], ['path', { d: 'M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8' }]],
+    grid: [['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }], ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }], ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }], ['rect', { x: '14', y: '14', width: '7', height: '7', rx: '1' }]],
+    edit: [['path', { d: 'M12 20h9' }], ['path', { d: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z' }]],
+    trash: [['path', { d: 'M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6' }]],
+    filter: [['path', { d: 'M3 5h18l-7 8v6l-4 2v-8Z' }]]
   };
 
   function icon(name, extraClass) {
-    return '<svg class="icon ' + escapeHtml(extraClass || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.arrow) + '</svg>';
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'icon ' + (extraClass || ''));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    (ICONS[name] || ICONS.arrow).forEach(function (definition) {
+      var child = document.createElementNS(SVG_NS, definition[0]);
+      Object.keys(definition[1]).forEach(function (key) { child.setAttribute(key, definition[1][key]); });
+      svg.appendChild(child);
+    });
+    return svg;
   }
 
-  function toast(message, type, duration) {
+  function tabBar(tabs, active, onChange) {
+    var bar = el('div', { className: 'tab-bar', attrs: { role: 'tablist', 'aria-label': 'Разделы администратора' } });
+    tabs.forEach(function (tab) {
+      var selected = tab.id === active;
+      bar.appendChild(el('button', {
+        className: 'tab-button' + (selected ? ' active' : ''),
+        text: tab.label,
+        attrs: { type: 'button', role: 'tab', 'aria-selected': String(selected), 'data-tab': tab.id },
+        on: { click: function () { if (onChange) onChange(tab.id); } }
+      }));
+    });
+    return bar;
+  }
+
+  function inlineSelect(options, value, onChange, extraClass, attrs) {
+    var select = el('select', { className: 'inline-select ' + (extraClass || ''), attrs: attrs || {} });
+    options.forEach(function (option) {
+      var item = typeof option === 'object' ? option : { value: option, label: option };
+      select.appendChild(el('option', { text: item.label, props: { value: item.value } }));
+    });
+    select.value = value;
+    select.addEventListener('click', function (event) { event.stopPropagation(); });
+    select.addEventListener('change', function (event) {
+      event.stopPropagation();
+      if (onChange) onChange(select.value, event);
+    });
+    return select;
+  }
+
+  function toast(message, type, duration, action) {
     var container = document.getElementById('toast-container');
     if (!container) {
-      container = document.createElement('div');
-      container.id = 'toast-container';
-      container.className = 'toast-container';
-      container.setAttribute('aria-live', 'polite');
+      container = el('div', { id: 'toast-container', className: 'toast-container', attrs: { 'aria-live': 'polite', 'aria-atomic': 'false' } });
       document.body.appendChild(container);
     }
     var kind = type || 'info';
-    if (['success', 'error', 'info'].indexOf(kind) < 0) kind = 'info';
-    var element = document.createElement('div');
-    element.className = 'toast toast-' + kind;
-    element.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    var text = document.createElement('span');
-    text.className = 'toast-text';
-    text.textContent = String(message);
-    var close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'toast-close';
-    close.setAttribute('aria-label', 'Закрыть уведомление');
-    close.innerHTML = icon('close');
-    element.appendChild(text);
-    element.appendChild(close);
-    container.appendChild(element);
-    while (container.children.length > 5) container.removeChild(container.firstElementChild);
-    var timer = null;
+    if (['success', 'error', 'info', 'warning'].indexOf(kind) < 0) kind = 'info';
+    var element = el('div', { className: 'toast toast-' + kind, attrs: { role: kind === 'error' ? 'alert' : 'status' } });
+    element.appendChild(el('span', { className: 'toast-text', text: String(message) }));
     var dismissed = false;
+    var timer = null;
     function dismiss() {
       if (dismissed) return;
       dismissed = true;
       if (timer) clearTimeout(timer);
       element.classList.remove('show');
-      setTimeout(function () {
-        if (element.parentNode) element.parentNode.removeChild(element);
-      }, 220);
+      setTimeout(function () { if (element.parentNode) element.parentNode.removeChild(element); }, 220);
     }
-    close.addEventListener('click', dismiss);
+    if (action && action.label) {
+      element.appendChild(button(action.label, 'toast-action', function (event) {
+        event.preventDefault();
+        dismiss();
+        if (typeof action.onClick === 'function') {
+          Promise.resolve().then(action.onClick).catch(function (error) {
+            toast(errorMessage(error, 'Не удалось выполнить действие'), 'error');
+          });
+        }
+      }));
+    }
+    element.appendChild(button('', 'toast-close', dismiss, { 'aria-label': 'Закрыть уведомление' }));
+    var closeButton = element.lastChild;
+    closeButton.appendChild(icon('close'));
+    container.appendChild(element);
+    while (container.children.length > 5) container.removeChild(container.firstElementChild);
     requestAnimationFrame(function () { element.classList.add('show'); });
-    timer = setTimeout(dismiss, duration || 4000);
+    timer = setTimeout(dismiss, duration === undefined ? 4000 : duration);
     return { dismiss: dismiss };
   }
 
   function focusableElements(container) {
     return Array.prototype.slice.call(container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
-      .filter(function (element) { return !element.hidden && element.getAttribute('aria-hidden') !== 'true'; });
+      .filter(function (element) { return !element.hidden && !element.disabled && element.getAttribute('aria-hidden') !== 'true'; });
   }
 
   function openModal(options) {
@@ -214,27 +438,31 @@
     if (activeModal) activeModal.close();
     var root = document.getElementById('modal-root');
     if (!root) {
-      root = document.createElement('div');
-      root.id = 'modal-root';
+      root = el('div', { id: 'modal-root' });
       document.body.appendChild(root);
     }
     var previousFocus = document.activeElement;
-    var overlay = document.createElement('div');
-    overlay.className = 'modal-overlay';
+    var dismissible = options.dismissible !== false;
+    var escapeEnabled = options.escape !== false && dismissible;
+    var showClose = options.showClose !== false && dismissible;
     var titleId = 'modal-title-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-    overlay.innerHTML = '' +
-      '<section class="modal-card ' + escapeHtml(options.className || '') + '" role="dialog" aria-modal="true" aria-labelledby="' + titleId + '" tabindex="-1">' +
-        '<div class="modal-header"><h2 id="' + titleId + '">' + escapeHtml(options.title || '') + '</h2><button type="button" class="modal-close" aria-label="Закрыть"> ' + icon('close') + '</button></div>' +
-        '<div class="modal-content"></div>' +
-      '</section>';
-    var content = overlay.querySelector('.modal-content');
-    if (options.content instanceof Node) {
-      content.appendChild(options.content);
-    } else {
-      content.innerHTML = options.content || '';
+    var overlay = el('div', { className: 'modal-overlay' });
+    var modalElement = el('section', {
+      className: 'modal-card ' + (options.className || ''),
+      attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabindex: '-1' }
+    });
+    var header = el('div', { className: 'modal-header' }, [el('h2', { id: titleId, text: options.title || '' })]);
+    if (showClose) {
+      var closeButton = button('', 'modal-close', close, { 'aria-label': 'Закрыть' });
+      closeButton.appendChild(icon('close'));
+      header.appendChild(closeButton);
     }
+    var content = el('div', { className: 'modal-content' });
+    if (options.content && options.content.nodeType) content.appendChild(options.content);
+    else if (options.content !== undefined && options.content !== null) content.textContent = String(options.content);
+    modalElement.append(header, content);
+    overlay.appendChild(modalElement);
     root.appendChild(overlay);
-    var modalElement = overlay.querySelector('.modal-card');
     var closed = false;
 
     function close() {
@@ -243,14 +471,12 @@
       document.removeEventListener('keydown', onKeydown);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       if (activeModal && activeModal.overlay === overlay) activeModal = null;
-      if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) {
-        previousFocus.focus();
-      }
+      if (previousFocus && typeof previousFocus.focus === 'function' && document.contains(previousFocus)) previousFocus.focus();
       if (typeof options.onClose === 'function') options.onClose();
     }
 
     function onKeydown(event) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && escapeEnabled) {
         event.preventDefault();
         close();
         return;
@@ -273,10 +499,9 @@
       }
     }
 
-    overlay.querySelector('.modal-close').addEventListener('click', close);
-    overlay.addEventListener('mousedown', function (event) {
-      if (event.target === overlay) close();
-    });
+    if (dismissible) {
+      overlay.addEventListener('mousedown', function (event) { if (event.target === overlay) close(); });
+    }
     document.addEventListener('keydown', onKeydown);
     activeModal = { overlay: overlay, close: close };
     var autofocus = modalElement.querySelector('[autofocus]');
@@ -290,28 +515,30 @@
     options = options || {};
     return new Promise(function (resolve) {
       var settled = false;
-      var content = '' +
-        '<p class="confirm-message">' + escapeHtml(options.message || '') + '</p>' +
-        '<div class="modal-actions">' +
-          '<button type="button" class="btn btn-ghost" data-confirm-cancel>Отмена</button>' +
-          '<button type="button" class="btn ' + (options.danger ? 'btn-danger' : 'btn-primary') + '" data-confirm-accept>' + escapeHtml(options.confirmText || 'Подтвердить') + '</button>' +
-        '</div>';
+      var content = el('div', { className: 'confirm-content' }, [
+        el('p', { className: 'confirm-message', text: options.message || '' }),
+        el('div', { className: 'modal-actions' }, [
+          button('Отмена', 'btn btn-ghost', function () { modal.close(); }, { 'data-confirm-cancel': 'true' }),
+          button(options.confirmText || 'Подтвердить', 'btn ' + (options.danger ? 'btn-danger' : 'btn-primary'), function () {
+            settled = true;
+            modal.close();
+            resolve(true);
+          }, { 'data-confirm-accept': 'true' })
+        ])
+      ]);
       var modal = openModal({
         title: options.title || 'Подтверждение',
         content: content,
         className: 'confirm-modal',
+        dismissible: !options.danger,
+        escape: !options.danger,
+        showClose: !options.danger,
         onClose: function () {
           if (!settled) {
             settled = true;
             resolve(false);
           }
         }
-      });
-      modal.element.querySelector('[data-confirm-cancel]').addEventListener('click', modal.close);
-      modal.element.querySelector('[data-confirm-accept]').addEventListener('click', function () {
-        settled = true;
-        modal.close();
-        resolve(true);
       });
     });
   }
@@ -380,18 +607,28 @@
   }
 
   var UI = {
-    escapeHtml: escapeHtml,
+    el: el,
+    clear: clear,
+    button: button,
+    link: link,
     safeColor: safeColor,
+    errorMessage: errorMessage,
     initials: initials,
     avatarStyle: avatarStyle,
     avatar: avatar,
     statusBadge: statusBadge,
     formatDate: formatDate,
     formatDateTime: formatDateTime,
+    formatDateTimeShort: formatDateTimeShort,
+    getTournamentAction: getTournamentAction,
+    tournamentAction: tournamentAction,
+    progressBar: progressBar,
     tournamentCard: tournamentCard,
     gameCard: gameCard,
     emptyState: emptyState,
     icon: icon,
+    tabBar: tabBar,
+    inlineSelect: inlineSelect,
     toast: toast,
     openModal: openModal,
     confirmDialog: confirmDialog,

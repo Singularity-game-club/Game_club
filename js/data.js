@@ -9,7 +9,7 @@
 
   var App = global.App = global.App || {};
   var PREFIX = 'sa_';
-  var SEED_VERSION = '1';
+  var SEED_VERSION = '2';
   var KEYS = {
     accounts: 'accounts',
     games: 'games',
@@ -152,23 +152,20 @@
     { id: 'g-cs2', name: 'Counter-Strike 2', emoji: '🎯', color: '#FF7A1A', formats: ['1v1', '5v5'] }
   ];
 
-  // The brief says 14 accounts but lists 13. Volkov is the fourteenth demo
-  // player, keeping the administrator table useful and the count consistent.
   var ACCOUNT_SEEDS = [
-    { login: 'piterkin.i', password: 'singularity2026', firstName: 'Иван', lastName: 'Питеркин', grade: 9, role: 'admin' },
-    { login: 'ilin.m', password: 'singularity2026', firstName: 'Максим', lastName: 'Ильин', grade: 9, role: 'admin' },
-    { login: 'tikhonov.r', password: 'singularity2026', firstName: 'Роман', lastName: 'Тихонов', grade: 9, role: 'admin' },
-    { login: 'arsentyev.v', password: 'player2026', firstName: 'Влад', lastName: 'Арсентьев', grade: 9, role: 'player' },
-    { login: 'kudryashov.a', password: 'player2026', firstName: 'Антон', lastName: 'Кудряшов', grade: 9, role: 'player' },
-    { login: 'lvova.s', password: 'player2026', firstName: 'София', lastName: 'Львова', grade: 9, role: 'player' },
-    { login: 'terentev.l', password: 'player2026', firstName: 'Лев', lastName: 'Терентьев', grade: 9, role: 'player' },
-    { login: 'mikhaylova.a', password: 'player2026', firstName: 'Ария', lastName: 'Михайлова', grade: 9, role: 'player' },
-    { login: 'pantilov.i', password: 'player2026', firstName: 'Иван', lastName: 'Пантилов', grade: 9, role: 'player' },
-    { login: 'nikolaev.e', password: 'player2026', firstName: 'Егор', lastName: 'Николаев', grade: 9, role: 'player' },
-    { login: 'antonov.s', password: 'player2026', firstName: 'Святослав', lastName: 'Антонов', grade: 9, role: 'player' },
-    { login: 'dolgova.v', password: 'player2026', firstName: 'Варя', lastName: 'Долгова', grade: 9, role: 'player' },
-    { login: 'govorova.m', password: 'player2026', firstName: 'Мария', lastName: 'Говорова', grade: 9, role: 'player' },
-    { login: 'volkov.d', password: 'player2026', firstName: 'Даниил', lastName: 'Волков', grade: 9, role: 'player' }
+    { login: 'arsentyev.v', password: 'r7w3rv2a', firstName: 'Влад', lastName: 'Арсентьев', grade: 9, role: 'player' },
+    { login: 'kudryashov.a', password: 'zqxhsypy', firstName: 'Антон', lastName: 'Кудряшов', grade: 9, role: 'player' },
+    { login: 'lvova.s', password: 'nbbmnpr8', firstName: 'София', lastName: 'Львова', grade: 9, role: 'player' },
+    { login: 'piterkin.i', password: 'qxquebz7', firstName: 'Иван', lastName: 'Питеркин', grade: 9, role: 'admin' },
+    { login: 'terentev.l', password: 'e266ej7h', firstName: 'Лев', lastName: 'Терентьев', grade: 9, role: 'player' },
+    { login: 'mikhaylova.a', password: 'ykabvzvg', firstName: 'Ария', lastName: 'Михайлова', grade: 9, role: 'player' },
+    { login: 'pantilov.i', password: 'gtkbwep6', firstName: 'Иван', lastName: 'Пантилов', grade: 9, role: 'player' },
+    { login: 'nikolaev.e', password: '6tcnd489', firstName: 'Егор', lastName: 'Николаев', grade: 9, role: 'player' },
+    { login: 'antonov.s', password: '9jbhseqg', firstName: 'Святослав', lastName: 'Антонов', grade: 9, role: 'player' },
+    { login: 'dolgova.v', password: 'pca4kpkv', firstName: 'Варя', lastName: 'Долгова', grade: 9, role: 'player' },
+    { login: 'ilin.m', password: '2quqmkwe', firstName: 'Максим', lastName: 'Ильин', grade: 9, role: 'admin' },
+    { login: 'tikhonov.r', password: 'brv5vre9', firstName: 'Роман', lastName: 'Тихонов', grade: 9, role: 'admin' },
+    { login: 'govorova.m', password: 'uf5phbgd', firstName: 'Мария', lastName: 'Говорова', grade: 9, role: 'player' }
   ];
 
   var TOURNAMENT_SEEDS = [
@@ -316,6 +313,62 @@
     return next;
   }
 
+  function assertNoActiveDuplicate(all, candidate, excludeId) {
+    if (!candidate || (candidate.status !== 'pending' && candidate.status !== 'approved')) return;
+    var login = String(candidate.accountLogin || '').trim().toLowerCase();
+    var duplicate = all.find(function (item) {
+      return item.id !== excludeId &&
+        item.tournamentId === candidate.tournamentId &&
+        String(item.accountLogin || '').trim().toLowerCase() === login &&
+        (item.status === 'pending' || item.status === 'approved');
+    });
+    if (duplicate) {
+      var error = new Error('Active application already exists');
+      error.code = 'DUPLICATE_APPLICATION';
+      throw error;
+    }
+  }
+
+  async function restoreApplicationRecord(record) {
+    await ensureInitialized();
+    if (!record || !record.id) throw new Error('Application id is required');
+    var all = records(KEYS.applications);
+    var index = all.findIndex(function (item) { return item.id === record.id; });
+    var restored = clone(record);
+    if (index >= 0) all[index] = restored;
+    else all.push(restored);
+    writeJSON(KEYS.applications, all);
+    return clone(restored);
+  }
+
+  async function restoreTournamentSnapshot(snapshot) {
+    await ensureInitialized();
+    if (!snapshot || !snapshot.tournament || !snapshot.tournament.id) {
+      throw new Error('Tournament snapshot is required');
+    }
+    var tournaments = records(KEYS.tournaments);
+    var tournamentIndex = tournaments.findIndex(function (item) {
+      return item.id === snapshot.tournament.id;
+    });
+    if (tournamentIndex >= 0) tournaments[tournamentIndex] = clone(snapshot.tournament);
+    else tournaments.push(clone(snapshot.tournament));
+    writeJSON(KEYS.tournaments, tournaments);
+
+    var applications = records(KEYS.applications);
+    (snapshot.applications || []).forEach(function (record) {
+      var index = applications.findIndex(function (item) { return item.id === record.id; });
+      if (index >= 0) applications[index] = clone(record);
+      else applications.push(clone(record));
+    });
+    writeJSON(KEYS.applications, applications);
+
+    var brackets = readJSON(KEYS.brackets, {});
+    if (snapshot.bracket) brackets[snapshot.tournament.id] = clone(snapshot.bracket);
+    else delete brackets[snapshot.tournament.id];
+    writeJSON(KEYS.brackets, brackets);
+    return clone(snapshot.tournament);
+  }
+
   var Data = {
     accounts: {
       async list() {
@@ -455,6 +508,12 @@
         var next = all.filter(function (tournament) { return tournament.id !== id; });
         if (next.length === all.length) return false;
         writeJSON(KEYS.tournaments, next);
+        writeJSON(KEYS.applications, records(KEYS.applications).filter(function (application) {
+          return application.tournamentId !== id;
+        }));
+        var brackets = readJSON(KEYS.brackets, {});
+        delete brackets[id];
+        writeJSON(KEYS.brackets, brackets);
         return true;
       }
     },
@@ -482,7 +541,11 @@
         record.teamName = record.teamName || null;
         record.roster = record.roster || null;
         record.createdAt = record.createdAt || nowISO();
+        if (!records(KEYS.tournaments).some(function (tournament) { return tournament.id === record.tournamentId; })) {
+          throw notFound('Tournament');
+        }
         var all = records(KEYS.applications);
+        assertNoActiveDuplicate(all, record, record.id);
         all.push(record);
         writeJSON(KEYS.applications, all);
         return clone(record);
@@ -494,7 +557,9 @@
         if (index < 0) throw notFound('Application');
         var changes = clone(patch) || {};
         delete changes.id;
-        all[index] = Object.assign({}, all[index], changes);
+        var updated = Object.assign({}, all[index], changes);
+        assertNoActiveDuplicate(all, updated, id);
+        all[index] = updated;
         writeJSON(KEYS.applications, all);
         return clone(all[index]);
       },
@@ -568,7 +633,20 @@
     hashPassword: hashPassword,
     verifyPassword: verifyPassword,
     fallbackHash: fallbackHash,
-    randomId: randomId
+    randomId: randomId,
+
+    // Internal restoration helpers are used only by undo actions. The public
+    // CRUD signatures above remain unchanged.
+    _internal: {
+      restoreApplication: restoreApplicationRecord,
+      restoreTournament: restoreTournamentSnapshot,
+      async countApproved(tournamentId) {
+        await ensureInitialized();
+        return records(KEYS.applications).filter(function (application) {
+          return application.tournamentId === tournamentId && application.status === 'approved';
+        }).length;
+      }
+    }
   };
 
   App.data = Data;

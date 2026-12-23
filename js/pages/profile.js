@@ -1,94 +1,134 @@
-/* Personal cabinet: identity, applications and password change. */
+/* Personal cabinet with application withdrawal and password management. */
 (function (global) {
   'use strict';
 
   var App = global.App = global.App || {};
   App.pages = App.pages || {};
 
+  function rosterChips(roster) {
+    var list = UI.el('div', { className: 'roster-chips' });
+    String(roster || '').split(',').map(function (name) { return name.trim(); }).filter(Boolean).forEach(function (name) {
+      list.appendChild(UI.el('span', { className: 'roster-chip', text: name }));
+    });
+    return list;
+  }
+
+  function passwordField(labelText, id, name, autocomplete) {
+    var input = UI.el('input', { attrs: { id: id, name: name, type: 'password', autocomplete: autocomplete, required: 'required' } });
+    if (name !== 'oldPassword') input.setAttribute('minlength', '6');
+    return {
+      input: input,
+      field: UI.el('div', { className: 'form-field' }, [UI.el('label', { attrs: { for: id }, text: labelText }), input])
+    };
+  }
+
   App.pages.profile = {
     async render() {
       var main = document.getElementById('app');
       var user = App.state ? App.state.user : null;
       if (!user) return;
-      var results = await Promise.all([
-        Data.applications.list({ accountLogin: user.login }),
-        Data.tournaments.list(),
-        Data.games.list()
-      ]);
-      var applications = results[0].slice().sort(function (a, b) {
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-      });
-      var tournaments = results[1];
-      var games = results[2];
-      var tournamentMap = {};
-      var gameMap = {};
+      var results = await Promise.all([Data.applications.list({ accountLogin: user.login }), Data.tournaments.list(), Data.games.list()]);
+      var applications = results[0].slice().sort(function (a, b) { return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(); });
+      var tournaments = results[1], games = results[2];
+      var tournamentMap = {}, gameMap = {};
       tournaments.forEach(function (tournament) { tournamentMap[tournament.id] = tournament; });
       games.forEach(function (game) { gameMap[game.id] = game; });
       var roleLabel = user.role === 'admin' ? 'Администратор' : 'Игрок';
-      var applicationHtml = applications.map(function (application) {
+      var list = UI.el('ul', { className: 'applications-list' });
+      applications.forEach(function (application) {
         var tournament = tournamentMap[application.tournamentId];
         var game = tournament ? gameMap[tournament.gameId] : null;
-        if (!tournament) {
-          return '<li class="application-item card"><div><strong>Турнир недоступен</strong><span>Данные турнира были удалены</span></div>' + UI.statusBadge(application.status) + '</li>';
+        var href = tournament ? '#/tournament/' + encodeURIComponent(tournament.id) : '#/tournaments';
+        var content = UI.el('a', { className: 'application-main', attrs: { href: href } }, [
+          UI.el('span', { className: 'application-game', text: (game ? game.emoji + ' ' : '') + (game ? game.name : 'Игра') }),
+          UI.el('strong', { text: tournament ? tournament.title : 'Турнир недоступен' }),
+          UI.el('span', { text: tournament ? tournament.format + ' · ' + UI.formatDate(tournament.startDate) : 'Данные турнира были удалены' })
+        ]);
+        if (application.teamName) {
+          content.appendChild(UI.el('div', { className: 'application-team' }, [
+            UI.el('strong', { text: application.teamName }), rosterChips(application.roster)
+          ]));
         }
-        return '<li class="application-item card"><a href="#/tournament/' + encodeURIComponent(tournament.id) + '"><div class="application-game">' + UI.escapeHtml(game ? game.emoji : '🎮') + ' ' + UI.escapeHtml(game ? game.name : 'Игра') + '</div><strong>' + UI.escapeHtml(tournament.title) + '</strong><span>' + UI.escapeHtml(tournament.format) + ' · ' + UI.escapeHtml(UI.formatDate(tournament.startDate)) + '</span></a>' + UI.statusBadge(application.status) + '</li>';
-      }).join('');
-      if (!applicationHtml) {
-        applicationHtml = '<li class="empty-state card compact-empty"><div class="empty-state-icon" aria-hidden="true">◇</div><h3>Вы ещё не подавали заявок</h3><p>Выберите турнир и забронируйте место на арене.</p><a class="btn btn-primary" href="#/tournaments">К турнирам ' + UI.icon('arrow') + '</a></li>';
+        var actions = UI.el('div', { className: 'application-actions' });
+        if (application.status === 'pending') {
+          actions.appendChild(UI.button('Отозвать', 'btn btn-ghost btn-small', function () { App.withdrawApplication(application); }));
+        } else if (application.status === 'rejected') {
+          actions.append(
+            UI.el('span', { className: 'reapply-hint', text: 'Можно подать снова' }),
+            UI.link('К турниру', href, 'btn btn-ghost btn-small')
+          );
+        } else if (tournament) actions.appendChild(UI.link('К турниру', href, 'btn btn-ghost btn-small'));
+        list.appendChild(UI.el('li', { className: 'application-item card' }, [content, UI.statusBadge(application.status), actions]));
+      });
+      if (!applications.length) {
+        list.appendChild(UI.el('li', { className: 'empty-state card compact-empty' }, [
+          UI.el('div', { className: 'empty-state-icon', text: '◇', attrs: { 'aria-hidden': 'true' } }),
+          UI.el('h3', { text: 'Вы ещё не подавали заявок' }),
+          UI.el('p', { text: 'Выберите турнир и забронируйте место на арене.' }),
+          UI.link('К турнирам', '#/tournaments', 'btn btn-primary')
+        ]));
       }
 
-      main.innerHTML = '' +
-        '<section class="page-shell profile-page page-width">' +
-          '<div class="page-heading reveal"><span class="eyebrow">Личный кабинет</span><h1 class="gradient-title">Профиль</h1></div>' +
-          '<article class="profile-card card reveal">' +
-            UI.avatar(user, 'profile-avatar') +
-            '<div class="profile-identity"><div class="profile-name-row"><h2>' + UI.escapeHtml(user.firstName + ' ' + user.lastName) + '</h2><span class="role-badge role-' + UI.escapeHtml(user.role) + '">' + roleLabel + '</span></div><p>' + UI.escapeHtml(user.grade) + ' класс</p><span class="profile-login">@' + UI.escapeHtml(user.login) + '</span></div>' +
-            '<button type="button" class="btn btn-danger btn-ghost profile-logout" data-action="logout">' + UI.icon('logout') + 'Выйти</button>' +
-          '</article>' +
-          '<div class="profile-layout">' +
-            '<section class="profile-section" aria-labelledby="applications-title"><div class="section-heading compact reveal"><div><span class="eyebrow">Твоя арена</span><h2 id="applications-title">Мои заявки</h2></div><span class="section-count">' + applications.length + '</span></div><ul class="applications-list">' + applicationHtml + '</ul></section>' +
-            '<section class="profile-section" aria-labelledby="password-title"><div class="section-heading compact reveal"><div><span class="eyebrow">Безопасность</span><h2 id="password-title">Смена пароля</h2></div></div><form id="password-form" class="password-form card reveal" novalidate><div class="form-field"><label for="old-password">Старый пароль</label><input id="old-password" name="oldPassword" type="password" autocomplete="current-password" required></div><div class="form-field"><label for="new-password">Новый пароль</label><input id="new-password" name="newPassword" type="password" autocomplete="new-password" minlength="6" required><small>Не менее 6 символов</small></div><div class="form-field"><label for="confirm-password">Подтверждение</label><input id="confirm-password" name="confirmation" type="password" autocomplete="new-password" minlength="6" required></div><p class="form-error" id="password-error" role="alert" hidden></p><button type="submit" class="btn btn-primary">Сохранить пароль</button></form></section>' +
-          '</div>' +
-        '</section>';
-
-      var form = main.querySelector('#password-form');
-      var errorElement = main.querySelector('#password-error');
-      function showError(message) {
-        errorElement.textContent = message;
-        errorElement.hidden = false;
-      }
-      form.addEventListener('submit', async function (event) {
+      var oldField = passwordField('Старый пароль', 'old-password', 'oldPassword', 'current-password');
+      var newField = passwordField('Новый пароль', 'new-password', 'newPassword', 'new-password');
+      var confirmField = passwordField('Подтверждение', 'confirm-password', 'confirmation', 'new-password');
+      newField.field.appendChild(UI.el('small', { text: 'Не менее 6 символов' }));
+      var passwordError = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
+      var passwordSubmit = UI.button('Сохранить пароль', 'btn btn-primary', null, { type: 'submit' });
+      var passwordForm = UI.el('form', { className: 'password-form card reveal', attrs: { novalidate: 'novalidate' } }, [
+        oldField.field, newField.field, confirmField.field, passwordError, passwordSubmit
+      ]);
+      passwordForm.addEventListener('submit', async function (event) {
         event.preventDefault();
-        errorElement.hidden = true;
-        var oldPassword = form.elements.oldPassword.value;
-        var newPassword = form.elements.newPassword.value;
-        var confirmation = form.elements.confirmation.value;
-        if (!oldPassword || !newPassword || !confirmation) {
-          showError('Заполните все поля.');
-          return;
-        }
-        if (newPassword.length < 6) {
-          showError('Новый пароль должен содержать не менее 6 символов.');
-          return;
-        }
-        if (newPassword !== confirmation) {
-          showError('Пароли не совпадают.');
-          return;
-        }
-        var submit = form.querySelector('button[type="submit"]');
-        submit.disabled = true;
-        submit.textContent = 'Сохраняю…';
+        passwordError.hidden = true;
+        var oldPassword = oldField.input.value, newPassword = newField.input.value, confirmation = confirmField.input.value;
+        function showError(message) { passwordError.textContent = message; passwordError.hidden = false; }
+        if (!oldPassword || !newPassword || !confirmation) { showError('Заполните все поля.'); return; }
+        if (newPassword.length < 6) { showError('Новый пароль должен содержать не менее 6 символов.'); return; }
+        if (newPassword !== confirmation) { showError('Пароли не совпадают.'); return; }
+        passwordSubmit.disabled = true;
+        passwordSubmit.textContent = 'Сохраняю…';
         try {
           await Auth.changePassword(oldPassword, newPassword, confirmation);
-          form.reset();
+          passwordForm.reset();
           UI.toast('Пароль успешно изменён', 'success');
-        } catch (error) {
-          showError(error.message || 'Не удалось изменить пароль');
-        } finally {
-          submit.disabled = false;
-          submit.textContent = 'Сохранить пароль';
-        }
+        } catch (error) { showError(UI.errorMessage(error, 'Не удалось изменить пароль')); }
+        finally { passwordSubmit.disabled = false; passwordSubmit.textContent = 'Сохранить пароль'; }
       });
+
+      var profileCard = UI.el('article', { className: 'profile-card card reveal' }, [
+        UI.avatar(user, 'profile-avatar'),
+        UI.el('div', { className: 'profile-identity' }, [
+          UI.el('div', { className: 'profile-name-row' }, [
+            UI.el('h2', { text: user.firstName + ' ' + user.lastName }),
+            UI.el('span', { className: 'role-badge role-' + (user.role === 'admin' ? 'admin' : 'player'), text: roleLabel })
+          ]),
+          UI.el('p', { text: user.grade + ' класс' }),
+          UI.el('span', { className: 'profile-login', text: '@' + user.login })
+        ]),
+        UI.el('button', { className: 'btn btn-danger btn-ghost profile-logout', attrs: { type: 'button', 'data-action': 'logout' } }, [UI.icon('logout'), 'Выйти'])
+      ]);
+      var page = UI.el('section', { className: 'page-shell profile-page page-width' }, [
+        UI.el('div', { className: 'page-heading reveal' }, [UI.el('span', { className: 'eyebrow', text: 'Личный кабинет' }), UI.el('h1', { className: 'gradient-title', text: 'Профиль' })]),
+        profileCard,
+        UI.el('div', { className: 'profile-layout' }, [
+          UI.el('section', { className: 'profile-section', attrs: { 'aria-labelledby': 'applications-title' } }, [
+            UI.el('div', { className: 'section-heading compact reveal' }, [
+              UI.el('div', {}, [UI.el('span', { className: 'eyebrow', text: 'Твоя арена' }), UI.el('h2', { text: 'Мои заявки', attrs: { id: 'applications-title' } })]),
+              UI.el('span', { className: 'section-count', text: applications.length })
+            ]),
+            list
+          ]),
+          UI.el('section', { className: 'profile-section', attrs: { 'aria-labelledby': 'password-title' } }, [
+            UI.el('div', { className: 'section-heading compact reveal' }, [
+              UI.el('div', {}, [UI.el('span', { className: 'eyebrow', text: 'Безопасность' }), UI.el('h2', { text: 'Смена пароля', attrs: { id: 'password-title' } })])
+            ]),
+            passwordForm
+          ])
+        ])
+      ]);
+      UI.clear(main);
+      main.appendChild(page);
       UI.initAnimations(main);
     }
   };
