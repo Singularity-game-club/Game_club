@@ -12,6 +12,7 @@
   var routeSequence = 0;
   var eventsBound = false;
   var heroCleanup = null;
+  var confettiCleanup = null;
 
   function currentPath() {
     return App.state.route && App.state.route.path ? App.state.route.path : '/';
@@ -473,6 +474,8 @@
 
   App.renderRoute = async function () {
     var sequence = ++routeSequence;
+    if (typeof App.stopBracketView === 'function') App.stopBracketView();
+    if (typeof App.stopChampionConfetti === 'function') App.stopChampionConfetti();
     if (typeof App.stopHeroBackground === 'function') App.stopHeroBackground();
     closeMobile();
     closeUserDropdown();
@@ -522,6 +525,558 @@
   App.withdrawApplication = withdrawApplication;
   App.moderateApplication = moderateApplication;
   App.changeTournamentStatus = changeTournamentStatus;
+
+  // Stage 3 — single-elimination bracket domain and administrator actions.
+  function bracketClone(value) {
+    if (value === undefined || value === null) return value;
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function bracketError(code, message) {
+    var error = new Error(message);
+    error.code = code;
+    return error;
+  }
+
+  function assertBracketAdmin() {
+    if (!App.state.user || App.state.user.role !== 'admin') {
+      throw bracketError('ADMIN_REQUIRED', 'Доступ только для администраторов');
+    }
+  }
+
+  function nextBracketSize(value) {
+    var number = Math.max(0, Number(value) || 0);
+    var size = 1;
+    while (size < number) size *= 2;
+    return size;
+  }
+
+  function shuffleBracketItems(items, random) {
+    var result = (items || []).slice();
+    var source = typeof random === 'function' ? random : Math.random;
+    for (var index = result.length - 1; index > 0; index -= 1) {
+      var target = Math.min(index, Math.floor(source() * (index + 1)));
+      var temporary = result[index];
+      result[index] = result[target];
+      result[target] = temporary;
+    }
+    return result;
+  }
+
+  function makeBracketSlot(application, account, format) {
+    if (format === '1v1') {
+      var fullName = account ? (String(account.firstName || '') + ' ' + String(account.lastName || '')).trim() : '';
+      return {
+        login: application.accountLogin,
+        name: fullName || application.accountLogin,
+        FIO: fullName || application.accountLogin,
+        grade: account && account.grade !== undefined ? account.grade : '—'
+      };
+    }
+    return {
+      teamName: application.teamName || application.accountLogin,
+      roster: application.roster || '',
+      captainLogin: application.accountLogin
+    };
+  }
+
+  function makeBracketMatch(round, index, a, b, status) {
+    return {
+      id: 'r' + round + '-' + index,
+      round: round,
+      index: index,
+      a: a ? bracketClone(a) : null,
+      b: b ? bracketClone(b) : null,
+      scoreA: null,
+      scoreB: null,
+      winner: null,
+      status: status || 'pending'
+    };
+  }
+
+  function findBracketMatch(bracket, round, index) {
+    if (!bracket || !Array.isArray(bracket.rounds)) return null;
+    var matches = bracket.rounds[round - 1];
+    return matches && matches[index] ? matches[index] : null;
+  }
+
+  function clearBracketMatchResult(match) {
+    if (!match) return;
+    match.scoreA = null;
+    match.scoreB = null;
+    match.winner = null;
+    match.status = 'pending';
+  }
+
+  function clearBracketDownstream(bracket, round, index) {
+    var nextRound = round + 1;
+    var nextIndex = Math.floor(index / 2);
+    var side = index % 2;
+    while (nextRound <= bracket.rounds.length) {
+      var parent = bracket.rounds[nextRound - 1][nextIndex];
+      if (parent) {
+        if (side === 0) parent.a = null;
+        else parent.b = null;
+        clearBracketMatchResult(parent);
+      }
+      side = nextIndex % 2;
+      nextIndex = Math.floor(nextIndex / 2);
+      nextRound += 1;
+    }
+    bracket.champion = null;
+  }
+
+  function propagateBracketWinner(bracket, round, index, winner) {
+    var match = findBracketMatch(bracket, round, index);
+    var nextRound = round + 1;
+    if (!match || nextRound > bracket.rounds.length) return;
+    var nextIndex = Math.floor(index / 2);
+    var next = findBracketMatch(bracket, nextRound, nextIndex);
+    if (!next) return;
+    var slot = winner === 'a' ? match.a : match.b;
+    clearBracketMatchResult(next);
+    if (index % 2 === 0) next.a = bracketClone(slot);
+    else next.b = bracketClone(slot);
+  }
+
+  function hasBracketDownstreamResults(bracket, round, index) {
+    if (!bracket || !Array.isArray(bracket.rounds)) return false;
+    var nextRound = round + 1;
+    var nextIndex = Math.floor(index / 2);
+    while (nextRound <= bracket.rounds.length) {
+      var match = bracket.rounds[nextRound - 1][nextIndex];
+      if (match && (match.status === 'done' || match.status === 'bye' || match.winner ||
+        (match.scoreA !== null && match.scoreA !== undefined) ||
+        (match.scoreB !== null && match.scoreB !== undefined))) return true;
+      nextIndex = Math.floor(nextIndex / 2);
+      nextRound += 1;
+    }
+    return false;
+  }
+
+  function applyBracketResult(bracket, round, index, scoreA, scoreB) {
+    var match = findBracketMatch(bracket, round, index);
+    if (!match) throw bracketError('MATCH_NOT_FOUND', 'Матч не найден');
+    if (!match.a || !match.b || match.status === 'bye') {
+      throw bracketError('MATCH_NOT_READY', 'Для этого матча нужны два участника');
+    }
+    scoreA = Number(scoreA);
+    scoreB = Number(scoreB);
+    if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
+      throw bracketError('INVALID_SCORE', 'Счёт должен быть целым числом от 0 до 99');
+    }
+    if (scoreA === scoreB) throw bracketError('DRAW', 'Ничья невозможна — определите победителя');
+    clearBracketDownstream(bracket, round, index);
+    match.scoreA = scoreA;
+    match.scoreB = scoreB;
+    match.winner = scoreA > scoreB ? 'a' : 'b';
+    match.status = 'done';
+    if (round === bracket.rounds.length) bracket.champion = match.winner;
+    else propagateBracketWinner(bracket, round, index, match.winner);
+    return bracket;
+  }
+
+  function resetBracketResult(bracket, round, index) {
+    var match = findBracketMatch(bracket, round, index);
+    if (!match) throw bracketError('MATCH_NOT_FOUND', 'Матч не найден');
+    if (match.status === 'bye') throw bracketError('MATCH_NOT_READY', 'BYE-матч нельзя сбросить');
+    clearBracketMatchResult(match);
+    clearBracketDownstream(bracket, round, index);
+    bracket.champion = null;
+    return bracket;
+  }
+
+  async function generateBracketRecord(tournamentId) {
+    assertBracketAdmin();
+    var tournament = await Data.tournaments.get(tournamentId);
+    if (!tournament) throw bracketError('TOURNAMENT_NOT_FOUND', 'Турнир не найден');
+    var results = await Promise.all([
+      Data.applications.list({ tournamentId: tournamentId, status: 'approved' }),
+      Data.accounts.list()
+    ]);
+    var approved = results[0];
+    if (approved.length < 2) throw bracketError('NOT_ENOUGH_PARTICIPANTS', 'Нужно минимум 2 одобренных участника');
+    var accountMap = {};
+    results[1].forEach(function (account) { accountMap[String(account.login).toLowerCase()] = account; });
+    var shuffled = shuffleBracketItems(approved);
+    var size = nextBracketSize(shuffled.length);
+    var slots = [];
+    for (var slotIndex = 0; slotIndex < size; slotIndex += 1) slots.push(null);
+    shuffled.forEach(function (application, index) {
+      slots[index] = makeBracketSlot(application, accountMap[String(application.accountLogin).toLowerCase()], tournament.format);
+    });
+
+    var firstRound = [];
+    var firstCount = size / 2;
+    for (var index = 0; index < firstCount; index += 1) {
+      var a = slots[index] || null;
+      var b = slots[size - 1 - index] || null;
+      if (!a && !b) throw bracketError('INVALID_BRACKET', 'Некорректное распределение BYE');
+      var match = makeBracketMatch(1, index, a, b, 'pending');
+      if (!a || !b) {
+        match.status = 'bye';
+        match.winner = a ? 'a' : 'b';
+      }
+      firstRound.push(match);
+    }
+    var rounds = [firstRound];
+    var roundNumber = 2;
+    var currentCount = firstCount;
+    while (currentCount > 1) {
+      var matchCount = currentCount / 2;
+      var round = [];
+      for (var matchIndex = 0; matchIndex < matchCount; matchIndex += 1) {
+        round.push(makeBracketMatch(roundNumber, matchIndex, null, null, 'pending'));
+      }
+      rounds.push(round);
+      roundNumber += 1;
+      currentCount = matchCount;
+    }
+    var bracket = {
+      tournamentId: tournamentId,
+      size: size,
+      rounds: rounds,
+      champion: null,
+      generatedAt: new Date().toISOString()
+    };
+    firstRound.forEach(function (match) {
+      if (match.status === 'bye') propagateBracketWinner(bracket, 1, match.index, match.winner);
+    });
+    assertBracketAdmin();
+    await Data.brackets.set(tournamentId, bracket);
+    await Data.tournaments.update(tournamentId, { status: 'live' });
+    return bracket;
+  }
+
+  var bracketApi = {
+    nextSize: nextBracketSize,
+    shuffle: shuffleBracketItems,
+    makeSlot: makeBracketSlot,
+    getMatch: findBracketMatch,
+    hasDownstreamResults: hasBracketDownstreamResults,
+    applyResult: applyBracketResult,
+    resetResult: resetBracketResult,
+    generate: generateBracketRecord,
+    championSlot: function (bracket) { return UI.bracketChampionSlot(bracket); },
+    championName: function (bracket) { return UI.bracketChampionName(bracket); }
+  };
+  App.bracket = bracketApi;
+
+  async function persistBracket(tournamentId, bracket, status) {
+    assertBracketAdmin();
+    await Data.brackets.set(tournamentId, bracket);
+    await Data.tournaments.update(tournamentId, { status: status });
+  }
+
+  function bracketUndoToast(message, tournamentId, bracketSnapshot, tournamentSnapshot) {
+    UI.toast(message, 'success', 5000, {
+      label: 'Отменить',
+      onClick: async function () {
+        assertBracketAdmin();
+        await Data.brackets.set(tournamentId, bracketSnapshot);
+        await Data.tournaments.update(tournamentId, { status: tournamentSnapshot ? tournamentSnapshot.status : 'live' });
+        UI.toast('Предыдущее состояние восстановлено', 'success');
+        await App.renderRoute();
+      }
+    });
+  }
+
+  App.generateBracket = async function (tournamentId) {
+    try {
+      assertBracketAdmin();
+      var tournament = await Data.tournaments.get(tournamentId);
+      if (!tournament) throw bracketError('TOURNAMENT_NOT_FOUND', 'Турнир не найден');
+      var approved = await Data.applications.list({ tournamentId: tournamentId, status: 'approved' });
+      if (approved.length < 2) throw bracketError('NOT_ENOUGH_PARTICIPANTS', 'Нужно минимум 2 одобренных участника');
+      var existing = await Data.brackets.get(tournamentId);
+      var message = 'Сформировать сетку из ' + approved.length + ' участников? Порядок случайный. Турнир перейдёт в статус „Идёт“.';
+      if (existing) message += ' Текущая сетка и все результаты будут удалены.';
+      var accepted = await UI.confirmDialog({
+        title: existing ? 'Пересформировать сетку?' : 'Сформировать сетку?',
+        message: message,
+        confirmText: existing ? 'Пересформировать' : 'Сформировать',
+        danger: !!existing
+      });
+      if (!accepted) return false;
+      var bracket = await bracketApi.generate(tournamentId);
+      UI.toast(existing ? 'Сетка пересформирована' : 'Сетка сформирована', 'success');
+      await App.renderRoute();
+      return bracket;
+    } catch (error) {
+      UI.toast(UI.errorMessage(error, 'Не удалось сформировать сетку'), 'error');
+      return false;
+    }
+  };
+
+  App.openMatchResult = async function (tournamentId, round, index) {
+    if (!App.state.user || App.state.user.role !== 'admin') {
+      UI.toast('Доступ только для администраторов', 'error');
+      return null;
+    }
+    var bracket = await Data.brackets.get(tournamentId);
+    var match = bracketApi.getMatch(bracket, round, index);
+    if (!match || !match.a || !match.b || match.status === 'bye') {
+      UI.toast('Результат можно внести только для матча с двумя участниками', 'info');
+      return null;
+    }
+
+    var form = UI.el('form', { className: 'bracket-result-form', attrs: { novalidate: 'novalidate' } });
+    var errorElement = UI.el('p', { className: 'form-error bracket-result-error', attrs: { role: 'alert' }, props: { hidden: true } });
+    var controlA = null;
+    var controlB = null;
+    var save = null;
+
+    function readScore(input) {
+      if (input.value === '') return null;
+      var value = Number(input.value);
+      return Number.isInteger(value) && value >= 0 && value <= 99 ? value : null;
+    }
+
+    function validate() {
+      if (!controlA || !controlB) return;
+      var a = readScore(controlA.input);
+      var b = readScore(controlB.input);
+      var valid = a !== null && b !== null;
+      var tie = valid && a === b;
+      if (tie) errorElement.textContent = 'Ничья невозможна — определите победителя';
+      else if (!valid) errorElement.textContent = 'Счёт должен быть целым числом от 0 до 99';
+      else errorElement.textContent = '';
+      errorElement.hidden = valid && !tie;
+      if (save) save.disabled = !valid || tie;
+      controlA.minus.disabled = a === null || a <= 0;
+      controlA.plus.disabled = a === null || a >= 99;
+      controlB.minus.disabled = b === null || b <= 0;
+      controlB.plus.disabled = b === null || b >= 99;
+    }
+
+    function makeScoreControl(slot, initial) {
+      var input = UI.el('input', {
+        className: 'bracket-score-input',
+        attrs: { type: 'number', min: '0', max: '99', step: '1', value: String(initial), 'aria-label': 'Счёт: ' + UI.bracketSlotName(slot) },
+        props: { value: String(initial) }
+      });
+      var minus = UI.button('−', 'bracket-stepper', null, { 'aria-label': 'Уменьшить счёт' });
+      var plus = UI.button('+', 'bracket-stepper', null, { 'aria-label': 'Увеличить счёт' });
+      var wrap = UI.el('div', { className: 'bracket-stepper-control' }, [minus, input, plus]);
+      function current() {
+        var value = Number(input.value);
+        return Number.isFinite(value) ? value : 0;
+      }
+      function set(value) {
+        input.value = String(Math.max(0, Math.min(99, Math.round(value))));
+        validate();
+      }
+      minus.addEventListener('click', function () { set(current() - 1); });
+      plus.addEventListener('click', function () { set(current() + 1); });
+      input.addEventListener('input', function () {
+        if (input.value !== '') {
+          var value = Number(input.value);
+          if (value < 0) input.value = '0';
+          if (value > 99) input.value = '99';
+        }
+        validate();
+      });
+      input.addEventListener('change', function () {
+        if (input.value !== '') set(Number(input.value));
+        else validate();
+      });
+      return { element: wrap, input: input, minus: minus, plus: plus };
+    }
+
+    function resultRow(slot, control) {
+      return UI.el('div', { className: 'bracket-result-row' }, [
+        UI.el('div', { className: 'bracket-result-name' }, [
+          UI.el('strong', { text: UI.bracketSlotName(slot) }),
+          UI.el('small', { text: UI.bracketSlotMeta(slot) })
+        ]),
+        control.element
+      ]);
+    }
+
+    controlA = makeScoreControl(match.a, match.scoreA === null || match.scoreA === undefined ? 0 : match.scoreA);
+    controlB = makeScoreControl(match.b, match.scoreB === null || match.scoreB === undefined ? 0 : match.scoreB);
+    var resetButton = null;
+    if (match.status === 'done' ||
+      (match.scoreA !== null && match.scoreA !== undefined) ||
+      (match.scoreB !== null && match.scoreB !== undefined)) {
+      resetButton = UI.button('Сбросить результат', 'btn btn-danger', function () {
+        App.resetMatchResult(tournamentId, round, index).catch(function (error) {
+          UI.toast(UI.errorMessage(error, 'Не удалось сбросить результат'), 'error');
+        });
+      }, { 'data-reset-result': 'true' });
+    }
+    var cancelButton = UI.button('Отмена', 'btn btn-ghost', function () { modal.close(); });
+    save = UI.button('Сохранить результат', 'btn btn-primary', null, { type: 'submit' });
+    var resultActions = [cancelButton, save];
+    if (resetButton) resultActions.unshift(resetButton);
+    form.append(
+      resultRow(match.a, controlA),
+      resultRow(match.b, controlB),
+      errorElement,
+      UI.el('div', { className: 'modal-actions bracket-result-actions' }, resultActions)
+    );
+    var modal = UI.openModal({ title: 'Результат матча', content: form, className: 'bracket-result-modal' });
+    validate();
+
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      validate();
+      var a = readScore(controlA.input);
+      var b = readScore(controlB.input);
+      if (a === null || b === null || a === b || save.disabled) return;
+      save.disabled = true;
+      try {
+        var currentBracket = await Data.brackets.get(tournamentId);
+        var currentMatch = bracketApi.getMatch(currentBracket, round, index);
+        if (!currentMatch || !currentMatch.a || !currentMatch.b || currentMatch.status === 'bye') {
+          throw bracketError('MATCH_NOT_READY', 'Для этого матча нужны два участника');
+        }
+        var unchanged = currentMatch.status === 'done' && currentMatch.scoreA === a && currentMatch.scoreB === b &&
+          currentMatch.winner === (a > b ? 'a' : 'b');
+        if (unchanged) {
+          if (modal.element.isConnected !== false) modal.close();
+          return;
+        }
+        if (bracketApi.hasDownstreamResults(currentBracket, round, index)) {
+          var accepted = await UI.confirmDialog({
+            title: 'Изменить результат?',
+            message: 'Результаты следующих раундов будут сброшены',
+            confirmText: 'Сохранить',
+            danger: true
+          });
+          if (!accepted) return;
+        }
+        var bracketSnapshot = bracketClone(currentBracket);
+        var tournamentSnapshot = bracketClone(await Data.tournaments.get(tournamentId));
+        bracketApi.applyResult(currentBracket, round, index, a, b);
+        var finished = round === currentBracket.rounds.length;
+        await persistBracket(tournamentId, currentBracket, finished ? 'finished' : 'live');
+        if (modal.element.isConnected !== false) modal.close();
+        bracketUndoToast(finished ? 'Турнир завершён!' : 'Результат матча сохранён', tournamentId, bracketSnapshot, tournamentSnapshot);
+        await App.renderRoute();
+      } catch (error) {
+        if (modal.element.isConnected !== false) {
+          errorElement.textContent = UI.errorMessage(error, 'Не удалось сохранить результат');
+          errorElement.hidden = false;
+          save.disabled = false;
+          validate();
+        } else UI.toast(UI.errorMessage(error, 'Не удалось сохранить результат'), 'error');
+      }
+    });
+    return modal;
+  };
+
+  App.resetMatchResult = async function (tournamentId, round, index) {
+    try {
+      assertBracketAdmin();
+      var bracket = await Data.brackets.get(tournamentId);
+      var match = bracketApi.getMatch(bracket, round, index);
+      if (!match || match.status === 'bye') throw bracketError('MATCH_NOT_FOUND', 'Матч не найден');
+      var accepted = await UI.confirmDialog({
+        title: 'Сбросить результат?',
+        message: 'Результат матча и результаты следующих раундов будут удалены.',
+        confirmText: 'Сбросить',
+        danger: true
+      });
+      if (!accepted) return false;
+      var bracketSnapshot = bracketClone(bracket);
+      var tournamentSnapshot = bracketClone(await Data.tournaments.get(tournamentId));
+      bracketApi.resetResult(bracket, round, index);
+      await persistBracket(tournamentId, bracket, 'live');
+      bracketUndoToast('Результат матча сброшен', tournamentId, bracketSnapshot, tournamentSnapshot);
+      await App.renderRoute();
+      return true;
+    } catch (error) {
+      UI.toast(UI.errorMessage(error, 'Не удалось сбросить результат'), 'error');
+      return false;
+    }
+  };
+
+  App.stopChampionConfetti = function () {
+    if (confettiCleanup) {
+      confettiCleanup();
+      confettiCleanup = null;
+    }
+  };
+
+  App.showChampionConfetti = function () {
+    App.stopChampionConfetti();
+    if (UI.prefersReducedMotion()) return;
+    var canvas = UI.el('canvas', { className: 'champion-confetti', attrs: { 'aria-hidden': 'true' } });
+    document.body.appendChild(canvas);
+    var context = canvas.getContext && canvas.getContext('2d');
+    if (!context) {
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+      return;
+    }
+    var width = 1, height = 1, ratio = 1, frame = null, start = null, previous = null, disposed = false;
+    var particles = [];
+    var palette = ['#7C3AED', '#22D3EE', '#A3E635', '#FBBF24', '#E879F9'];
+
+    function makeParticles() {
+      particles = [];
+      for (var index = 0; index < 120; index += 1) {
+        particles.push({
+          x: Math.random() * width,
+          y: -20 - Math.random() * height * 0.35,
+          vx: (Math.random() - 0.5) * 5,
+          vy: 2 + Math.random() * 4,
+          size: 4 + Math.random() * 7,
+          color: palette[index % palette.length],
+          rotation: Math.random() * Math.PI,
+          spin: (Math.random() - 0.5) * 0.25
+        });
+      }
+    }
+
+    function resize() {
+      if (disposed) return;
+      var rect = canvas.getBoundingClientRect();
+      width = Math.max(1, rect.width || global.innerWidth || 1);
+      height = Math.max(1, rect.height || global.innerHeight || 1);
+      ratio = Math.min(global.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      if (!particles.length) makeParticles();
+    }
+
+    function cleanup() {
+      if (disposed) return;
+      disposed = true;
+      if (frame !== null && global.cancelAnimationFrame) global.cancelAnimationFrame(frame);
+      global.removeEventListener('resize', resize);
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+      if (confettiCleanup === cleanup) confettiCleanup = null;
+    }
+
+    function draw(timestamp) {
+      if (disposed) return;
+      if (start === null) { start = timestamp; previous = timestamp; }
+      var delta = Math.min(34, Math.max(1, timestamp - previous));
+      previous = timestamp;
+      context.clearRect(0, 0, width, height);
+      particles.forEach(function (particle) {
+        particle.x += particle.vx * delta / 16;
+        particle.y += particle.vy * delta / 16;
+        particle.vy += 0.035 * delta / 16;
+        particle.rotation += particle.spin * delta / 16;
+        context.save();
+        context.translate(particle.x, particle.y);
+        context.rotate(particle.rotation);
+        context.fillStyle = particle.color;
+        context.fillRect(-particle.size / 2, -particle.size / 3, particle.size, particle.size * 0.66);
+        context.restore();
+      });
+      if (timestamp - start < 2500) frame = global.requestAnimationFrame(draw);
+      else cleanup();
+    }
+
+    confettiCleanup = cleanup;
+    resize();
+    global.addEventListener('resize', resize);
+    frame = global.requestAnimationFrame(draw);
+  };
 
   // Hero canvas: stars, an accretion ring and three Lissajous light orbs.
   App.stopHeroBackground = function () {

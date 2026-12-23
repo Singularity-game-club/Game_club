@@ -106,8 +106,8 @@
     if (person && typeof person === 'object') {
       firstName = person.firstName || '';
       lastName = person.lastName || '';
-      if (!firstName && !lastName && person.name) {
-        var parts = String(person.name).trim().split(/\s+/);
+      if (!firstName && !lastName && (person.name || person.FIO)) {
+        var parts = String(person.name || person.FIO).trim().split(/\s+/);
         firstName = parts.shift() || '';
         lastName = parts.join(' ');
       }
@@ -132,7 +132,7 @@
   }
 
   function avatar(person, extraClass) {
-    var login = person && person.login ? person.login : (person && person.name ? person.name : '');
+    var login = person && person.login ? person.login : (person && (person.name || person.FIO) ? (person.name || person.FIO) : '');
     var node = el('span', {
       className: 'avatar ' + (extraClass || ''),
       text: initials(person),
@@ -140,6 +140,43 @@
       style: { background: avatarStyle(login) }
     });
     return node;
+  }
+
+  function bracketSlotName(slot) {
+    if (!slot) return '';
+    if (slot.teamName) return String(slot.teamName);
+    if (slot.name) return String(slot.name);
+    if (slot.FIO) return String(slot.FIO);
+    if (slot.firstName || slot.lastName) return (String(slot.firstName || '') + ' ' + String(slot.lastName || '')).trim();
+    return slot.login ? String(slot.login) : '';
+  }
+
+  function bracketSlotMeta(slot) {
+    if (!slot) return '';
+    if (slot.teamName) return slot.roster ? String(slot.roster) : '';
+    if (slot.grade !== undefined && slot.grade !== null && slot.grade !== '' && slot.grade !== '—') return String(slot.grade) + ' класс';
+    return slot.login ? '@' + slot.login : '';
+  }
+
+  function bracketChampionSlot(bracket) {
+    if (!bracket || !bracket.champion) return null;
+    if (typeof bracket.champion === 'object') return bracket.champion.slot || bracket.champion;
+    if (bracket.champion !== 'a' && bracket.champion !== 'b') return { name: String(bracket.champion) };
+    var rounds = Array.isArray(bracket.rounds) ? bracket.rounds : [];
+    var finalRound = rounds[rounds.length - 1];
+    var finalMatch = finalRound && finalRound[0];
+    return finalMatch ? (finalMatch[bracket.champion] || null) : null;
+  }
+
+  function bracketChampionName(bracket) {
+    return bracketSlotName(bracketChampionSlot(bracket));
+  }
+
+  function bracketSlotMatchesLogin(slot, login) {
+    if (!slot || !login) return false;
+    var normalized = String(login).trim().toLowerCase();
+    var candidate = slot.teamName ? slot.captainLogin : slot.login;
+    return String(candidate || '').trim().toLowerCase() === normalized;
   }
 
   var STATUS = {
@@ -283,6 +320,10 @@
       ]),
       progressBar(approved, maxSlots)
     ]);
+    var championName = '';
+    if (options.champion) championName = typeof options.champion === 'string' ? options.champion : bracketSlotName(options.champion);
+    else if (options.bracket) championName = bracketChampionName(options.bracket);
+    if (championName) body.appendChild(el('p', { className: 'tournament-champion', text: '🏆 Чемпион — ' + championName }));
     if (options.showAction !== false) {
       body.appendChild(tournamentAction(tournament, options.user || null, options.applications || [], approved, options.handlers || {}));
     }
@@ -616,6 +657,11 @@
     initials: initials,
     avatarStyle: avatarStyle,
     avatar: avatar,
+    bracketSlotName: bracketSlotName,
+    bracketSlotMeta: bracketSlotMeta,
+    bracketChampionSlot: bracketChampionSlot,
+    bracketChampionName: bracketChampionName,
+    bracketSlotMatchesLogin: bracketSlotMatchesLogin,
     statusBadge: statusBadge,
     formatDate: formatDate,
     formatDateTime: formatDateTime,

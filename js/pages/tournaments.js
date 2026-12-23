@@ -21,6 +21,9 @@
       var main = document.getElementById('app');
       var results = await Promise.all([Data.tournaments.list(), Data.games.list(), Data.applications.list()]);
       var tournaments = results[0], games = results[1], applications = results[2];
+      var bracketResults = await Promise.all(tournaments.map(function (tournament) { return Data.brackets.get(tournament.id); }));
+      var bracketMap = {};
+      bracketResults.forEach(function (bracket, index) { bracketMap[tournaments[index].id] = bracket; });
       var user = App.state ? App.state.user : null;
       var gameMap = {};
       games.forEach(function (game) { gameMap[game.id] = game; });
@@ -131,6 +134,7 @@
             grid.appendChild(UI.tournamentCard(tournament, gameMap[tournament.gameId], approvedCounts[tournament.id] || 0, {
               user: user,
               applications: applications,
+              bracket: bracketMap[tournament.id],
               onOpen: function (id) { App.navigate('#/tournament/' + encodeURIComponent(id)); },
               handlers: {
                 onLogin: function () { App.requestApplication(tournament.id); },
