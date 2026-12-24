@@ -215,13 +215,6 @@
     return (await hashPassword(value)) === expectedHash;
   }
 
-  function seedDate(offsetDays) {
-    var date = new Date();
-    date.setHours(12, 0, 0, 0);
-    date.setDate(date.getDate() + offsetDays);
-    return date.toISOString();
-  }
-
   var GAME_SEEDS = [
     { id: 'g-brawl', name: 'Brawl Stars', emoji: '🌟', color: '#FFC53D', formats: ['1v1', '3v3'] },
     { id: 'g-cr', name: 'Clash Royale', emoji: '👑', color: '#4C8DFF', formats: ['1v1'] },
@@ -244,84 +237,6 @@
     { login: 'govorova.m', passwordHash: 'd15997235a2159ffeea460cc203c7bf3180c8c1b6d0b457070d7651decff2ab6', firstName: 'Мария', lastName: 'Говорова', grade: 9, role: 'player' }
   ];
 
-  var TOURNAMENT_SEEDS = [
-    {
-      id: 't1',
-      gameId: 'g-cs2',
-      title: 'Singularity Cup #1',
-      description: 'Первый школьный турнир по CS2. Формат 1v1, single elimination.',
-      format: '1v1',
-      maxSlots: 8,
-      startDate: seedDate(0),
-      status: 'live',
-      prize: 'Грамота + звание чемпиона школы',
-      createdBy: 'piterkin.i'
-    },
-    {
-      id: 't2',
-      gameId: 'g-brawl',
-      title: 'Brawl Stars: Открытие сезона',
-      description: 'Командный турнир 3v3. Собери команду и подай заявку.',
-      format: '3v3',
-      maxSlots: 16,
-      startDate: seedDate(7),
-      status: 'registration',
-      prize: 'Грамота + мерч школы',
-      createdBy: 'piterkin.i'
-    },
-    {
-      id: 't3',
-      gameId: 'g-cr',
-      title: 'Royale Ladder',
-      description: 'Ладдер-турнир по Clash Royale.',
-      format: '1v1',
-      maxSlots: 8,
-      startDate: seedDate(14),
-      status: 'soon',
-      prize: 'Грамота',
-      createdBy: 'ilin.m'
-    }
-  ];
-
-  function applicationSeed(id, tournamentId, accountLogin, status, extra) {
-    var base = {
-      id: id,
-      tournamentId: tournamentId,
-      accountLogin: accountLogin,
-      teamName: null,
-      roster: null,
-      status: status,
-      createdAt: nowISO()
-    };
-    return Object.assign(base, extra || {});
-  }
-
-  function makeApplicationSeeds() {
-    var seeds = [
-      applicationSeed('a-t1-arsentyev', 't1', 'arsentyev.v', 'approved'),
-      applicationSeed('a-t1-kudryashov', 't1', 'kudryashov.a', 'approved'),
-      applicationSeed('a-t1-lvova', 't1', 'lvova.s', 'approved'),
-      applicationSeed('a-t1-terentev', 't1', 'terentev.l', 'approved'),
-      applicationSeed('a-t1-mikhaylova', 't1', 'mikhaylova.a', 'approved'),
-      applicationSeed('a-t1-pantilov', 't1', 'pantilov.i', 'approved'),
-      applicationSeed('a-t1-nikolaev', 't1', 'nikolaev.e', 'pending'),
-      applicationSeed('a-t1-antonov', 't1', 'antonov.s', 'rejected'),
-      applicationSeed('a-t2-dolgova', 't2', 'dolgova.v', 'pending', {
-        teamName: 'Валькирии',
-        roster: 'Долгова, Львова, Говорова'
-      }),
-      applicationSeed('a-t2-govorova', 't2', 'govorova.m', 'pending', {
-        teamName: 'Космос',
-        roster: 'Говорова, Михайлова'
-      }),
-      applicationSeed('a-t2-nikolaev', 't2', 'nikolaev.e', 'pending', {
-        teamName: 'Николаев и Ко',
-        roster: 'Николаев, Антонов, Пантилов'
-      })
-    ];
-    return seeds;
-  }
-
   async function seedAll(preserveExisting) {
     var accounts = ACCOUNT_SEEDS.map(function (account) {
       var record = clone(account);
@@ -332,14 +247,10 @@
       return record;
     });
 
-    var tournaments = clone(TOURNAMENT_SEEDS);
-    tournaments[0].startDate = seedDate(0);
-    tournaments[1].startDate = seedDate(7);
-    tournaments[2].startDate = seedDate(14);
     if (!preserveExisting || getItem(KEYS.accounts) === null) writeJSON(KEYS.accounts, accounts);
     if (!preserveExisting || getItem(KEYS.games) === null) writeJSON(KEYS.games, GAME_SEEDS);
-    if (!preserveExisting || getItem(KEYS.tournaments) === null) writeJSON(KEYS.tournaments, tournaments);
-    if (!preserveExisting || getItem(KEYS.applications) === null) writeJSON(KEYS.applications, makeApplicationSeeds());
+    if (!preserveExisting || getItem(KEYS.tournaments) === null) writeJSON(KEYS.tournaments, []);
+    if (!preserveExisting || getItem(KEYS.applications) === null) writeJSON(KEYS.applications, []);
     if (!preserveExisting || getItem(KEYS.brackets) === null) writeJSON(KEYS.brackets, {});
     if (preserveExisting) return;
     removeItem(KEYS.session);

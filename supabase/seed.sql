@@ -1,6 +1,6 @@
--- Singularity Arena — stage 5 demo seed.
+-- Singularity Arena — clean seed.
 -- Run after supabase/migrations/001_init.sql in Supabase Studio.
--- Only SHA-256 hexadecimal hashes are stored here; no plaintext passwords.
+-- Games and accounts only. Passwords are stored as SHA-256 hexadecimal hashes.
 
 insert into public.games (id, name, emoji, color, formats) values
   ('g-brawl', 'Brawl Stars', '🌟', '#FFC53D', array['1v1', '3v3']),
@@ -22,29 +22,4 @@ insert into public.accounts (login, password_hash, first_name, last_name, grade,
   ('ilin.m', 'd25200413108532f03668b4e9012d3ee374bc5ac9f02dcac64fc738d1fd1c66e', 'Максим', 'Ильин', 9, 'admin'),
   ('tikhonov.r', 'b2cb01e9e2a9e4eb1c6c01054392bb197817b179f51a4c3631ceb845acee6bc0', 'Роман', 'Тихонов', 9, 'admin'),
   ('govorova.m', 'd15997235a2159ffeea460cc203c7bf3180c8c1b6d0b457070d7651decff2ab6', 'Мария', 'Говорова', 9, 'player')
-on conflict do nothing;
-
--- Correct an earlier seed without replacing a user's password or other data.
-update public.accounts set first_name = 'Арина'
-where login = 'mikhaylova.a' and first_name = 'Ария';
-
-insert into public.tournaments
-  (id, game_id, title, description, format, max_slots, start_date, status, prize, created_by) values
-  ('t1', 'g-cs2', 'Singularity Cup #1', 'Первый школьный турнир по CS2. Формат 1v1, single elimination.', '1v1', 8, now(), 'live', 'Грамота + звание чемпиона школы', 'piterkin.i'),
-  ('t2', 'g-brawl', 'Brawl Stars: Открытие сезона', 'Командный турнир 3v3. Собери команду и подай заявку.', '3v3', 16, now() + interval '7 days', 'registration', 'Грамота + мерч школы', 'piterkin.i'),
-  ('t3', 'g-cr', 'Royale Ladder', 'Ладдер-турнир по Clash Royale.', '1v1', 8, now() + interval '14 days', 'soon', 'Грамота', 'ilin.m')
-on conflict do nothing;
-
-insert into public.applications (id, tournament_id, account_login, team_name, roster, status, created_at) values
-  ('a-t1-arsentyev', 't1', 'arsentyev.v', null, null, 'approved', now()),
-  ('a-t1-kudryashov', 't1', 'kudryashov.a', null, null, 'approved', now()),
-  ('a-t1-lvova', 't1', 'lvova.s', null, null, 'approved', now()),
-  ('a-t1-terentev', 't1', 'terentev.l', null, null, 'approved', now()),
-  ('a-t1-mikhaylova', 't1', 'mikhaylova.a', null, null, 'approved', now()),
-  ('a-t1-pantilov', 't1', 'pantilov.i', null, null, 'approved', now()),
-  ('a-t1-nikolaev', 't1', 'nikolaev.e', null, null, 'pending', now()),
-  ('a-t1-antonov', 't1', 'antonov.s', null, null, 'rejected', now()),
-  ('a-t2-dolgova', 't2', 'dolgova.v', 'Валькирии', 'Долгова, Львова, Говорова', 'pending', now()),
-  ('a-t2-govorova', 't2', 'govorova.m', 'Космос', 'Говорова, Михайлова', 'pending', now()),
-  ('a-t2-nikolaev', 't2', 'nikolaev.e', 'Николаев и Ко', 'Николаев, Антонов, Пантилов', 'pending', now())
 on conflict do nothing;
