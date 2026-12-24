@@ -78,9 +78,19 @@ drop policy if exists brackets_public_select on public.brackets;
 create policy brackets_public_select on public.brackets for select to anon, authenticated using (true);
 -- accounts intentionally has no SELECT policy.
 
-create or replace view public.public_accounts as
-  select login, first_name, last_name, grade, role, created_at
-  from public.accounts;
+-- Do not downgrade an already-extended view when an older migration is
+-- re-run during an upgrade. Later stage migrations add their own columns.
+do $migration$
+begin
+  if to_regclass('public.public_accounts') is null then
+    execute $view$
+      create view public.public_accounts as
+      select login, first_name, last_name, grade, role, created_at
+      from public.accounts
+    $view$;
+  end if;
+end;
+$migration$;
 revoke all on table public.public_accounts from public, anon, authenticated;
 grant select on table public.public_accounts to anon, authenticated;
 
@@ -94,13 +104,21 @@ $$;
 
 -- Returns only public account fields, never password_hash. These JSON helpers
 -- are internal to RPCs and are not executable by browser roles.
-create or replace function public.sa_account_json(p_login text)
-returns jsonb language sql security definer set search_path = public, pg_temp as $$
-  select jsonb_build_object(
-    'login', login, 'firstName', first_name, 'lastName', last_name,
-    'grade', grade, 'role', role, 'createdAt', created_at
-  ) from public.accounts where lower(login) = lower(trim(p_login));
-$$;
+do $migration$
+begin
+  if to_regprocedure('public.sa_account_json(text)') is null then
+    execute $fn$
+      create function public.sa_account_json(p_login text)
+      returns jsonb language sql security definer set search_path = public, pg_temp as $body$
+        select jsonb_build_object(
+          'login', login, 'firstName', first_name, 'lastName', last_name,
+          'grade', grade, 'role', role, 'createdAt', created_at
+        ) from public.accounts where lower(login) = lower(trim(p_login));
+      $body$;
+    $fn$;
+  end if;
+end;
+$migration$;
 
 create or replace function public.sa_game_json(p_id text)
 returns jsonb language sql security definer set search_path = public, pg_temp as $$
@@ -141,18 +159,61 @@ declare
   v_login text;
   v_hash text;
   v_role text;
+  v_student_id text;
+  v_has_student_id boolean;
 begin
-  select login, password_hash, role into v_login, v_hash, v_role
-  from public.accounts where lower(login) = lower(trim(coalesce(p_login, '')));
+  -- Before stage 9 there is no student_id column and the original demo
+  -- credentials remain valid. Once the directory is installed, unlinked
+  -- fixed-seed accounts are retired for every RPC, not only for login.
+  select exists (
+    select 1 from pg_attribute
+    where attrelid = 'public.accounts'::regclass and attname = 'student_id'
+      and attnum > 0 and not attisdropped
+  ) into v_has_student_id;
+  if v_has_student_id then
+    execute format(
+      'select login, password_hash, role, student_id from public.accounts where lower(login) = lower(trim(coalesce(%L, %L)))',
+      p_login, ''
+    ) into v_login, v_hash, v_role, v_student_id;
+  else
+    select login, password_hash, role into v_login, v_hash, v_role
+    from public.accounts where lower(login) = lower(trim(coalesce(p_login, '')));
+  end if;
   if not found then
     perform public.sa_raise('INVALID_CREDENTIALS', 'Неверный логин или пароль');
   end if;
   if v_hash is distinct from p_hash then
     perform public.sa_raise('INVALID_CREDENTIALS', 'Неверный логин или пароль');
   end if;
+  if v_has_student_id and v_student_id is null and lower(v_login) in (
+    'arsentyev.v', 'kudryashov.a', 'lvova.s', 'piterkin.i', 'terentev.l',
+    'mikhaylova.a', 'pantilov.i', 'nikolaev.e', 'antonov.s', 'dolgova.v',
+    'ilin.m', 'tikhonov.r', 'govorova.m'
+  ) then
+    perform public.sa_raise('INVALID_CREDENTIALS', 'Неверный логин или пароль');
+  end if;
   if p_require_admin and v_role <> 'admin' then
     perform public.sa_raise('ADMIN_REQUIRED', 'Доступ только для администраторов');
   end if;
+end;
+$$;
+
+-- Stage 9 retires unlinked fixed demo identities instead of deleting their
+-- rows. to_jsonb keeps this helper usable both before and after student_id is
+-- added by migration 003.
+create or replace function public.sa_is_retired_account(p_login text)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_row jsonb;
+begin
+  select to_jsonb(a) into v_row from public.accounts a
+  where lower(a.login) = lower(trim(coalesce(p_login, '')));
+  if not found then return false; end if;
+  return coalesce(v_row->>'student_id', '') = '' and lower(v_row->>'login') in (
+    'arsentyev.v', 'kudryashov.a', 'lvova.s', 'piterkin.i', 'terentev.l',
+    'mikhaylova.a', 'pantilov.i', 'nikolaev.e', 'antonov.s', 'dolgova.v',
+    'ilin.m', 'tikhonov.r', 'govorova.m'
+  );
 end;
 $$;
 
@@ -319,25 +380,6 @@ begin
 end;
 $$;
 
-create or replace function public.sa_change_password(p_login text, p_old_password_hash text, p_new_password_hash text)
-returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_login text;
-  v_hash text;
-begin
-  select login, password_hash into v_login, v_hash from public.accounts
-  where lower(login) = lower(trim(coalesce(p_login, '')));
-  if not found or v_hash is distinct from p_old_password_hash then
-    perform public.sa_raise('INVALID_OLD_PASSWORD', 'Неверный старый пароль');
-  end if;
-  if length(trim(coalesce(p_new_password_hash, ''))) = 0 then
-    perform public.sa_raise('PASSWORD_REQUIRED', 'Новый пароль обязателен');
-  end if;
-  update public.accounts set password_hash = p_new_password_hash where login = v_login;
-  return jsonb_build_object('ok', true);
-end;
-$$;
-
 create or replace function public.sa_create_account(p_actor_login text, p_actor_hash text, p_record jsonb)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -380,6 +422,9 @@ begin
   perform public.sa_assert_actor(p_actor_login, p_actor_hash, true);
   select * into v_old from public.accounts where lower(login) = lower(trim(coalesce(p_login, '')));
   if not found then perform public.sa_raise('ACCOUNT_NOT_FOUND', 'Аккаунт не найден'); end if;
+  if public.sa_is_retired_account(v_old.login) then
+    perform public.sa_raise('ACCOUNT_RETIRED', 'Отключённый legacy-аккаунт сохранён для истории и недоступен для изменения');
+  end if;
   v_login := case when p_patch ? 'login' then lower(trim(coalesce(p_patch->>'login', ''))) else v_old.login end;
   v_first := trim(case when p_patch ? 'firstName' or p_patch ? 'first_name'
     then coalesce(p_patch->>'firstName', p_patch->>'first_name', '') else v_old.first_name end);
@@ -387,8 +432,10 @@ begin
     then coalesce(p_patch->>'lastName', p_patch->>'last_name', '') else v_old.last_name end);
   v_grade := case when p_patch ? 'grade' then coalesce(p_patch->>'grade', '') else v_old.grade::text end;
   v_role := case when p_patch ? 'role' then coalesce(p_patch->>'role', '') else v_old.role end;
-  v_hash := case when p_patch ? 'password_hash' or p_patch ? 'passwordHash'
-    then coalesce(p_patch->>'password_hash', p_patch->>'passwordHash', '') else v_old.password_hash end;
+  if p_patch ? 'password' or p_patch ? 'password_hash' or p_patch ? 'passwordHash' then
+    perform public.sa_raise('PASSWORD_CHANGE_DISABLED', 'Используйте административный сброс пароля');
+  end if;
+  v_hash := v_old.password_hash;
   perform public.sa_validate_account_values(v_login, v_first, v_last, v_grade, v_role, v_hash);
   if exists (select 1 from public.accounts where lower(login) = v_login and login <> v_old.login) then
     perform public.sa_raise('ACCOUNT_EXISTS', 'Аккаунт с таким логином уже существует');
@@ -412,15 +459,27 @@ $$;
 
 create or replace function public.sa_reset_account_password(p_actor_login text, p_actor_hash text, p_login text, p_password_hash text)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-declare v_login text;
+declare
+  v_login text;
+  v_hash text;
 begin
   perform public.sa_assert_actor(p_actor_login, p_actor_hash, true);
   select login into v_login from public.accounts where lower(login) = lower(trim(coalesce(p_login, '')));
   if not found then perform public.sa_raise('ACCOUNT_NOT_FOUND', 'Аккаунт не найден'); end if;
-  if length(trim(coalesce(p_password_hash, ''))) = 0 then
-    perform public.sa_raise('PASSWORD_REQUIRED', 'Новый пароль обязателен');
+  if public.sa_is_retired_account(v_login) then
+    perform public.sa_raise('ACCOUNT_RETIRED', 'Отключённый legacy-аккаунт сохранён для истории и недоступен для изменения');
   end if;
-  update public.accounts set password_hash = p_password_hash where login = v_login;
+  if p_password_hash is null or length(trim(p_password_hash)) = 0 then
+    perform public.sa_raise('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
+  elsif p_password_hash ~ '^[0-9a-fA-F]{64}$' then
+    v_hash := lower(p_password_hash);
+  else
+    if length(p_password_hash) < 6 then
+      perform public.sa_raise('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
+    end if;
+    v_hash := encode(sha256(convert_to(p_password_hash, 'UTF8')), 'hex');
+  end if;
+  update public.accounts set password_hash = v_hash where login = v_login;
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -434,6 +493,9 @@ begin
   perform public.sa_assert_actor(p_actor_login, p_actor_hash, true);
   select * into v_old from public.accounts where lower(login) = lower(trim(coalesce(p_login, '')));
   if not found then perform public.sa_raise('ACCOUNT_NOT_FOUND', 'Аккаунт не найден'); end if;
+  if public.sa_is_retired_account(v_old.login) then
+    perform public.sa_raise('ACCOUNT_RETIRED', 'Отключённый legacy-аккаунт сохранён для истории и недоступен для удаления');
+  end if;
   if lower(v_old.login) = lower(trim(coalesce(p_actor_login, ''))) then
     perform public.sa_raise('ACCOUNT_SELF_DELETE', 'Нельзя удалить собственный аккаунт');
   end if;
@@ -445,8 +507,7 @@ begin
   end if;
   select t.title into v_title from public.brackets b
   join public.tournaments t on t.id = b.tournament_id
-  where public.sa_json_references_login(b.rounds, v_old.login)
-    or public.sa_json_references_login(b.champion, v_old.login)
+  where public.sa_json_references_login(to_jsonb(b), v_old.login)
   limit 1;
   if found then
     perform public.sa_raise('BRACKET_REFERENCE', 'Участник в сетке турнира „' || v_title || '“. Сначала пересформируйте сетку');
@@ -1014,6 +1075,9 @@ begin
   end if;
   select to_jsonb(b) into v_current from public.brackets b where b.tournament_id = p_tournament_id;
   if not found then perform public.sa_raise('BRACKET_NOT_FOUND', 'Турнирная сетка не найдена'); end if;
+  if coalesce(v_current->>'double_elimination', v_current->>'doubleElimination', 'false')::boolean then
+    perform public.sa_raise('DOUBLE_BRACKET_USE_SAVE', 'Для double-elimination используйте sa_save_bracket с полной сеткой');
+  end if;
   -- The optional p_bracket argument is accepted for backwards compatibility,
   -- but the stored bracket is authoritative and cannot be forged by a client.
   v_current := public.sa_bracket_with_result(v_current, p_round, p_index, p_score_a, p_score_b, p_reset);
@@ -1112,7 +1176,6 @@ end;
 $$;
 
 grant execute on function public.sa_verify_login(text, text) to anon, authenticated;
-grant execute on function public.sa_change_password(text, text, text) to anon, authenticated;
 grant execute on function public.sa_create_account(text, text, jsonb) to anon, authenticated;
 grant execute on function public.sa_update_account(text, text, text, jsonb) to anon, authenticated;
 grant execute on function public.sa_reset_account_password(text, text, text, text) to anon, authenticated;
