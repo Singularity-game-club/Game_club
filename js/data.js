@@ -101,8 +101,8 @@
   }
 
   function fallbackHash(value) {
-    // FNV-1a is deliberately only a file:// fallback. Normal deployments use
-    // Web Crypto and store a hexadecimal SHA-256 digest.
+    // FNV-1a is retained only to verify legacy local demo credentials.
+    // New demo seeds and new passwords use hexadecimal SHA-256 digests.
     var stringValue = String(value);
     var hash = 2166136261;
     for (var index = 0; index < stringValue.length; index += 1) {
@@ -110,6 +110,81 @@
       hash = Math.imul(hash, 16777619);
     }
     return 'fnv1a:' + (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function sha256Utf8Bytes(value) {
+    var stringValue = String(value);
+    var bytes = [];
+    for (var index = 0; index < stringValue.length; index += 1) {
+      var code = stringValue.charCodeAt(index);
+      if (code >= 0xD800 && code <= 0xDBFF && index + 1 < stringValue.length) {
+        var next = stringValue.charCodeAt(index + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+          index += 1;
+        } else code = 0xFFFD;
+      } else if (code >= 0xD800 && code <= 0xDFFF) code = 0xFFFD;
+      if (code < 0x80) bytes.push(code);
+      else if (code < 0x800) bytes.push(0xC0 | (code >> 6), 0x80 | (code & 63));
+      else if (code < 0x10000) bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+      else bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 63), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
+    }
+    return bytes;
+  }
+
+  function sha256Hex(value) {
+    var K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    var hash = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var bytes = sha256Utf8Bytes(value);
+    var bitLength = bytes.length * 8;
+    var highLength = Math.floor(bitLength / 4294967296);
+    var lowLength = bitLength % 4294967296;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    var shift;
+    for (shift = 24; shift >= 0; shift -= 8) bytes.push(Math.floor(highLength / Math.pow(2, shift)) & 255);
+    for (shift = 24; shift >= 0; shift -= 8) bytes.push(Math.floor(lowLength / Math.pow(2, shift)) & 255);
+    function rotateRight(word, amount) { return (word >>> amount) | (word << (32 - amount)); }
+    for (var offset = 0; offset < bytes.length; offset += 64) {
+      var words = new Array(64);
+      var index;
+      for (index = 0; index < 16; index += 1) {
+        var position = offset + index * 4;
+        words[index] = ((bytes[position] << 24) | (bytes[position + 1] << 16) | (bytes[position + 2] << 8) | bytes[position + 3]) >>> 0;
+      }
+      for (index = 16; index < 64; index += 1) {
+        var x = words[index - 15], y = words[index - 2];
+        var sigma0 = rotateRight(x, 7) ^ rotateRight(x, 18) ^ (x >>> 3);
+        var sigma1 = rotateRight(y, 17) ^ rotateRight(y, 19) ^ (y >>> 10);
+        words[index] = (words[index - 16] + sigma0 + words[index - 7] + sigma1) >>> 0;
+      }
+      var a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+      var e = hash[4], f = hash[5], g = hash[6], h = hash[7];
+      for (index = 0; index < 64; index += 1) {
+        var sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
+        var choose = (e & f) ^ (~e & g);
+        var temp1 = (h + sum1 + choose + K[index] + words[index]) >>> 0;
+        var sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
+        var majority = (a & b) ^ (a & c) ^ (b & c);
+        var temp2 = (sum0 + majority) >>> 0;
+        h = g; g = f; f = e; e = (d + temp1) >>> 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      }
+      hash[0] = (hash[0] + a) >>> 0; hash[1] = (hash[1] + b) >>> 0;
+      hash[2] = (hash[2] + c) >>> 0; hash[3] = (hash[3] + d) >>> 0;
+      hash[4] = (hash[4] + e) >>> 0; hash[5] = (hash[5] + f) >>> 0;
+      hash[6] = (hash[6] + g) >>> 0; hash[7] = (hash[7] + h) >>> 0;
+    }
+    return hash.map(function (word) { return word.toString(16).padStart(8, '0'); }).join('');
   }
 
   async function hashPassword(value) {
@@ -125,10 +200,11 @@
         }
         return hex;
       } catch (error) {
-        // Fall through to the same fallback used for restricted file:// contexts.
+        // Restricted file:// and older browsers can still verify SHA-256 seeds
+        // through the pure-JS implementation above.
       }
     }
-    return fallbackHash(stringValue);
+    return sha256Hex(stringValue);
   }
 
   async function verifyPassword(value, expectedHash) {
@@ -153,19 +229,19 @@
   ];
 
   var ACCOUNT_SEEDS = [
-    { login: 'arsentyev.v', password: 'r7w3rv2a', firstName: 'Влад', lastName: 'Арсентьев', grade: 9, role: 'player' },
-    { login: 'kudryashov.a', password: 'zqxhsypy', firstName: 'Антон', lastName: 'Кудряшов', grade: 9, role: 'player' },
-    { login: 'lvova.s', password: 'nbbmnpr8', firstName: 'София', lastName: 'Львова', grade: 9, role: 'player' },
-    { login: 'piterkin.i', password: 'qxquebz7', firstName: 'Иван', lastName: 'Питеркин', grade: 9, role: 'admin' },
-    { login: 'terentev.l', password: 'e266ej7h', firstName: 'Лев', lastName: 'Терентьев', grade: 9, role: 'player' },
-    { login: 'mikhaylova.a', password: 'ykabvzvg', firstName: 'Ария', lastName: 'Михайлова', grade: 9, role: 'player' },
-    { login: 'pantilov.i', password: 'gtkbwep6', firstName: 'Иван', lastName: 'Пантилов', grade: 9, role: 'player' },
-    { login: 'nikolaev.e', password: '6tcnd489', firstName: 'Егор', lastName: 'Николаев', grade: 9, role: 'player' },
-    { login: 'antonov.s', password: '9jbhseqg', firstName: 'Святослав', lastName: 'Антонов', grade: 9, role: 'player' },
-    { login: 'dolgova.v', password: 'pca4kpkv', firstName: 'Варя', lastName: 'Долгова', grade: 9, role: 'player' },
-    { login: 'ilin.m', password: '2quqmkwe', firstName: 'Максим', lastName: 'Ильин', grade: 9, role: 'admin' },
-    { login: 'tikhonov.r', password: 'brv5vre9', firstName: 'Роман', lastName: 'Тихонов', grade: 9, role: 'admin' },
-    { login: 'govorova.m', password: 'uf5phbgd', firstName: 'Мария', lastName: 'Говорова', grade: 9, role: 'player' }
+    { login: 'arsentyev.v', passwordHash: '1f46dee46c787556c286100e391d6b14c860688eaf23ec9cf7c86d532ee0efc2', firstName: 'Влад', lastName: 'Арсентьев', grade: 9, role: 'player' },
+    { login: 'kudryashov.a', passwordHash: 'b5001d38c632caeae58fea788a2c843f262b67c13064613a615c7a3452c3260f', firstName: 'Антон', lastName: 'Кудряшов', grade: 9, role: 'player' },
+    { login: 'lvova.s', passwordHash: '7dfecd719d1274722bcb8b0fae03905227d9b8a967a139ab206381010b0d4109', firstName: 'София', lastName: 'Львова', grade: 9, role: 'player' },
+    { login: 'piterkin.i', passwordHash: 'f434d51e6d5af328b4b1524cd1f0bff6fff1b72ce50ab089031f90cfb2f95b88', firstName: 'Иван', lastName: 'Питеркин', grade: 9, role: 'admin' },
+    { login: 'terentev.l', passwordHash: 'a7d13f3e1cd95db1afe31fbcd77f3f2e3bf8a9775c798520db002ea265fb45e0', firstName: 'Лев', lastName: 'Терентьев', grade: 9, role: 'player' },
+    { login: 'mikhaylova.a', passwordHash: '33713faf759c4d85fa2aece7cb69c0bc02ef49a1e0c5b964ff9da3b73cba13a7', firstName: 'Арина', lastName: 'Михайлова', grade: 9, role: 'player' },
+    { login: 'pantilov.i', passwordHash: '7407a494f34c43f3be864c3367f435bd9541178611fdfc27536e5de3c0e88cd8', firstName: 'Иван', lastName: 'Пантилов', grade: 9, role: 'player' },
+    { login: 'nikolaev.e', passwordHash: '8b85b861aef57826f428e858bc8d72f3406441cbbb30b507b4411837069c336c', firstName: 'Егор', lastName: 'Николаев', grade: 9, role: 'player' },
+    { login: 'antonov.s', passwordHash: 'f4209c618ec4b6bc4bb4c01722059de6570240ade4eb5f570470ace463a1949b', firstName: 'Святослав', lastName: 'Антонов', grade: 9, role: 'player' },
+    { login: 'dolgova.v', passwordHash: '6e5ba21e82c51287ec73fa976051a3997c29c6f0b9592c8d66bbbff9868579f2', firstName: 'Варя', lastName: 'Долгова', grade: 9, role: 'player' },
+    { login: 'ilin.m', passwordHash: 'd25200413108532f03668b4e9012d3ee374bc5ac9f02dcac64fc738d1fd1c66e', firstName: 'Максим', lastName: 'Ильин', grade: 9, role: 'admin' },
+    { login: 'tikhonov.r', passwordHash: 'b2cb01e9e2a9e4eb1c6c01054392bb197817b179f51a4c3631ceb845acee6bc0', firstName: 'Роман', lastName: 'Тихонов', grade: 9, role: 'admin' },
+    { login: 'govorova.m', passwordHash: 'd15997235a2159ffeea460cc203c7bf3180c8c1b6d0b457070d7651decff2ab6', firstName: 'Мария', lastName: 'Говорова', grade: 9, role: 'player' }
   ];
 
   var TOURNAMENT_SEEDS = [
@@ -246,36 +322,76 @@
     return seeds;
   }
 
-  async function seedAll() {
-    var accounts = await Promise.all(ACCOUNT_SEEDS.map(async function (account) {
+  async function seedAll(preserveExisting) {
+    var accounts = ACCOUNT_SEEDS.map(function (account) {
       var record = clone(account);
-      record.passwordHash = await hashPassword(record.password);
-      delete record.password;
+      if (!/^[0-9a-f]{64}$/i.test(record.passwordHash || '')) {
+        throw new Error('Invalid demo account password hash');
+      }
       record.createdAt = nowISO();
       return record;
-    }));
+    });
 
     var tournaments = clone(TOURNAMENT_SEEDS);
     tournaments[0].startDate = seedDate(0);
     tournaments[1].startDate = seedDate(7);
     tournaments[2].startDate = seedDate(14);
-    writeJSON(KEYS.accounts, accounts);
-    writeJSON(KEYS.games, GAME_SEEDS);
-    writeJSON(KEYS.tournaments, tournaments);
-    writeJSON(KEYS.applications, makeApplicationSeeds());
-    writeJSON(KEYS.brackets, {});
+    if (!preserveExisting || getItem(KEYS.accounts) === null) writeJSON(KEYS.accounts, accounts);
+    if (!preserveExisting || getItem(KEYS.games) === null) writeJSON(KEYS.games, GAME_SEEDS);
+    if (!preserveExisting || getItem(KEYS.tournaments) === null) writeJSON(KEYS.tournaments, tournaments);
+    if (!preserveExisting || getItem(KEYS.applications) === null) writeJSON(KEYS.applications, makeApplicationSeeds());
+    if (!preserveExisting || getItem(KEYS.brackets) === null) writeJSON(KEYS.brackets, {});
+    if (preserveExisting) return;
     removeItem(KEYS.session);
     // Write the version last: an interrupted seed never looks complete.
     setItem(KEYS.seedVersion, SEED_VERSION);
   }
 
+  // Stage 5: correct only the known demo account, without touching the seed
+  // version, tournaments, applications, brackets, or any other account.
+  // Some early fixtures used snake_case while the UI uses camelCase, so both
+  // representations are migrated when present.
+  function migrateDemoAccountName() {
+    var raw = getItem(KEYS.accounts);
+    if (raw === null) return false;
+    try {
+      var accounts = JSON.parse(raw);
+      if (!Array.isArray(accounts)) return false;
+      var changed = false;
+      accounts.forEach(function (account) {
+        if (!account || String(account.login || '').trim().toLowerCase() !== 'mikhaylova.a') return;
+        if (account.firstName === 'Ария') {
+          account.firstName = 'Арина';
+          changed = true;
+        }
+        if (account.first_name === 'Ария') {
+          account.first_name = 'Арина';
+          changed = true;
+        }
+      });
+      if (changed) writeJSON(KEYS.accounts, accounts);
+      return changed;
+    } catch (error) {
+      return false;
+    }
+  }
+
   async function initialize() {
+    // A targeted migration must never look like a reason to reseed and erase
+    // tournaments created by the user.
+    if (global.App && global.App.supabase && global.App.supabase.enabled) return;
+    migrateDemoAccountName();
     var version = getItem(KEYS.seedVersion);
     var requiredKeys = [KEYS.accounts, KEYS.games, KEYS.tournaments, KEYS.applications, KEYS.brackets];
     var missingData = requiredKeys.some(function (key) { return getItem(key) === null; });
-    if (version !== SEED_VERSION || missingData) {
-      await seedAll();
+    var hasAnyData = requiredKeys.some(function (key) { return getItem(key) !== null; });
+    if (hasAnyData) {
+      // Existing installations are migrated, not reset. Fill only absent keys;
+      // in particular, an old seed version must never erase user tournaments.
+      if (missingData) await seedAll(true);
+      return;
     }
+    if (version !== SEED_VERSION || missingData) await seedAll();
   }
 
   function ensureInitialized() {
@@ -461,6 +577,41 @@
 
   function bracketReferenceError(reference) {
     return mutationError('BRACKET_REFERENCE', 'Участник в сетке турнира „' + reference.title + '“. Сначала пересформируйте сетку');
+  }
+
+  // Bracket slots historically contain a denormalized name. Hydrate only the
+  // in-memory copy from the current account so a corrected name is visible in
+  // brackets without rewriting user brackets or resetting tournament data.
+  function hydrateBracketNames(bracket, accountList) {
+    if (!bracket || typeof bracket !== 'object') return bracket;
+    var result = clone(bracket);
+    var accounts = Array.isArray(accountList) ? accountList : records(KEYS.accounts);
+    var byLogin = {};
+    accounts.forEach(function (account) {
+      if (account && account.login) byLogin[normalizeLoginValue(account.login)] = account;
+    });
+    function updateSlot(slot) {
+      if (!slot || typeof slot !== 'object' || slot.teamName) return;
+      var login = slot.login || slot.accountLogin || slot.captainLogin || slot.playerLogin || slot.userLogin;
+      var account = byLogin[normalizeLoginValue(login)];
+      if (!account) return;
+      var fullName = (String(account.firstName || account.first_name || '') + ' ' + String(account.lastName || account.last_name || '')).trim();
+      if (Object.prototype.hasOwnProperty.call(slot, 'name')) slot.name = fullName || account.login;
+      if (Object.prototype.hasOwnProperty.call(slot, 'FIO')) slot.FIO = fullName || account.login;
+      if (Object.prototype.hasOwnProperty.call(slot, 'firstName')) slot.firstName = account.firstName || account.first_name || '';
+      if (Object.prototype.hasOwnProperty.call(slot, 'lastName')) slot.lastName = account.lastName || account.last_name || '';
+      if (Object.prototype.hasOwnProperty.call(slot, 'grade')) slot.grade = account.grade;
+    }
+    updateSlot(result.champion);
+    (Array.isArray(result.rounds) ? result.rounds : []).forEach(function (matches) {
+      (Array.isArray(matches) ? matches : []).forEach(function (match) {
+        if (!match) return;
+        updateSlot(match.a);
+        updateSlot(match.b);
+      });
+    });
+    (Array.isArray(result.slots) ? result.slots : []).forEach(updateSlot);
+    return result;
   }
 
   function assertAccountDeleteProtection(all, account) {
@@ -679,6 +830,12 @@
         var account = all.find(function (item) { return normalizeLoginValue(item.login) === normalized; });
         if (!account) return false;
         assertAccountDeleteProtection(all, account);
+        var authoredTournaments = records(KEYS.tournaments).filter(function (tournament) {
+          return normalizeLoginValue(tournament.createdBy) === normalized;
+        });
+        if (authoredTournaments.length) {
+          throw mutationError('ACCOUNT_HAS_TOURNAMENTS', 'Нельзя удалить аккаунт: он указан автором турниров. Сначала измените авторство или удалите турниры');
+        }
         var next = all.filter(function (item) { return normalizeLoginValue(item.login) !== normalized; });
         writeJSON(KEYS.accounts, next);
         // Account deletion is intentionally cascading. The administrator takes
@@ -863,10 +1020,15 @@
     },
 
     brackets: {
+      async list() {
+        await ensureInitialized();
+        var all = readJSON(KEYS.brackets, {});
+        return Object.keys(all).map(function (id) { return hydrateBracketNames(all[id]); }).filter(Boolean);
+      },
       async get(tournamentId) {
         await ensureInitialized();
         var all = readJSON(KEYS.brackets, {});
-        return clone(all[tournamentId] || null);
+        return clone(hydrateBracketNames(all[tournamentId] || null));
       },
       async set(tournamentId, bracket) {
         await ensureInitialized();
@@ -880,7 +1042,7 @@
           all[tournamentId] = record;
         }
         writeJSON(KEYS.brackets, all);
-        return clone(all[tournamentId] || null);
+        return clone(hydrateBracketNames(all[tournamentId] || null));
       }
     },
 
@@ -889,9 +1051,9 @@
         await ensureInitialized();
         return clone(readJSON(KEYS.session, null));
       },
-      async set(login) {
+      async set(login, account) {
         await ensureInitialized();
-        var account = findByLogin(login);
+        account = account || findByLogin(login);
         if (!account) throw notFound('Account');
         var session = { login: account.login, role: account.role, ts: nowISO() };
         writeJSON(KEYS.session, session);
@@ -902,6 +1064,12 @@
         removeItem(KEYS.session);
         return true;
       }
+    },
+
+    // Realtime is meaningful only for the remote adapter. Keeping this method
+    // on the demo API makes feature detection safe in every mode.
+    subscribe(table, callback) {
+      return function () {};
     },
 
     async reset() {
@@ -927,6 +1095,10 @@
     // Internal restoration helpers are used only by undo actions. The public
     // CRUD signatures above remain unchanged.
     _internal: {
+      hydrateBracket: hydrateBracketNames,
+      async generateBracket(tournamentId, bracket) {
+        return Data.brackets.set(tournamentId, bracket);
+      },
       restoreApplication: restoreApplicationRecord,
       restoreTournament: restoreTournamentSnapshot,
       async countApproved(tournamentId) {
@@ -1009,6 +1181,16 @@
     }
   };
 
+  App.demoData = Data;
   App.data = Data;
   global.Data = Data;
+
+  // supabase.js is loaded before this file. It supplies a factory, not a second
+  // client; the demo implementation above remains available for file:// and
+  // for an empty/disabled configuration.
+  if (App.supabase && App.supabase.enabled && typeof App.supabase.createData === 'function') {
+    Data = App.supabase.createData(Data);
+    App.data = Data;
+    global.Data = Data;
+  }
 })(window);

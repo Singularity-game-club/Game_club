@@ -138,8 +138,8 @@
               onOpen: function (id) { App.navigate('#/tournament/' + encodeURIComponent(id)); },
               handlers: {
                 onLogin: function () { App.requestApplication(tournament.id); },
-                onApply: function () { App.openApplication(tournament.id); },
-                onWithdraw: function (application) { App.withdrawApplication(application); }
+                onApply: function () { App.openApplication(tournament.id).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось открыть заявку'), 'error'); }); },
+                onWithdraw: function (application) { App.withdrawApplication(application).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось отозвать заявку'), 'error'); }); }
               }
             }));
           });

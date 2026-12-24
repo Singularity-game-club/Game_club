@@ -84,7 +84,14 @@
       INVALID_OLD_PASSWORD: 'Неверный старый пароль',
       PASSWORD_TOO_SHORT: 'Новый пароль должен содержать не менее 6 символов',
       PASSWORD_MISMATCH: 'Пароли не совпадают',
-      NOT_AUTHENTICATED: 'Войдите, чтобы продолжить'
+      NOT_AUTHENTICATED: 'Войдите, чтобы продолжить',
+      NETWORK_ERROR: 'Нет связи с сервером',
+      ADMIN_REQUIRED: 'Доступ только для администраторов',
+      LAST_ADMIN: 'Должен остаться хотя бы один админ',
+      ACCOUNT_SELF_DELETE: 'Нельзя удалить собственный аккаунт',
+      ACCOUNT_SELF_DEMOTION: 'Нельзя понизить самого себя',
+      ACCOUNT_HAS_TOURNAMENTS: 'Нельзя удалить аккаунт: он указан автором турниров',
+      PASSWORD_REQUIRED: 'Пароль обязателен'
     };
     if (code && codeMessages[code]) return codeMessages[code];
     var message = error && error.message ? String(error.message) : '';

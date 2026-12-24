@@ -565,7 +565,9 @@
       if (submit.disabled || !validate(true)) return;
       submit.disabled = true;
       try {
-        await Data.accounts.update(account.login, { password: passwordInput.value });
+        if (App.supabase && App.supabase.enabled && Data._internal && typeof Data._internal.resetPassword === 'function') {
+          await Data._internal.resetPassword(account.login, passwordInput.value);
+        } else await Data.accounts.update(account.login, { password: passwordInput.value });
         modal.close();
         UI.toast('Пароль сброшен; старый пароль больше не работает', 'success');
         await refreshAfterMutation();
@@ -577,6 +579,7 @@
   }
 
   async function deleteAccount(account) {
+    var remoteMode = !!(App.supabase && App.supabase.enabled);
     var currentUser = App.state && App.state.user;
     var accounts = await Data.accounts.list();
     if (account.role === 'admin' && accounts.filter(function (item) { return item.role === 'admin'; }).length <= 1) {
@@ -592,18 +595,21 @@
       UI.toast('Участник в сетке турнира „' + references[0].title + '“. Сначала пересформируйте сетку', 'error');
       return false;
     }
-    var snapshot = await Data._internal.accountSnapshot(account.login);
+    var snapshot = remoteMode ? {
+      account: account,
+      applications: await Data.applications.list({ accountLogin: account.login })
+    } : await Data._internal.accountSnapshot(account.login);
     if (!snapshot) { UI.toast('Аккаунт не найден', 'error'); return false; }
     var accepted = await UI.confirmDialog({
       title: 'Удалить аккаунт?',
-      message: 'Аккаунт @' + account.login + ' и все его заявки (' + snapshot.applications.length + ') будут удалены. Действие можно отменить в течение 5 секунд.',
+      message: 'Аккаунт @' + account.login + ' и все его заявки (' + snapshot.applications.length + ') будут удалены.' + (remoteMode ? '' : ' Действие можно отменить в течение 5 секунд.'),
       confirmText: 'Удалить', danger: true
     });
     if (!accepted) return false;
     try {
       await Data.accounts.remove(account.login);
       adminState.tab = 'accounts';
-      UI.toast('Аккаунт и заявки удалены', 'info', 5000, {
+      UI.toast('Аккаунт и заявки удалены', 'info', 5000, remoteMode ? {} : {
         label: 'Отменить',
         onClick: async function () {
           await Data._internal.restoreAccount(snapshot);
@@ -630,7 +636,10 @@
           lastName: record.lastName, grade: record.grade, role: record.role
         });
         added += 1;
-      } catch (error) { skipped += 1; }
+      } catch (error) {
+        if (error && (error.code === 'NETWORK_ERROR' || error.code === 'NOT_AUTHENTICATED')) throw error;
+        skipped += 1;
+      }
     }
     return { added: added, skipped: skipped };
   }
@@ -1003,14 +1012,20 @@
         }
         search.addEventListener('input', function () { adminState.accountQuery = search.value; drawAccounts(); });
         drawAccounts();
-        var resetButton = UI.button('Сбросить демо-данные', 'btn btn-danger', async function () {
-          var accepted = await UI.confirmDialog({ title: 'Сбросить демо-данные?', message: 'Все данные будут заменены исходными демо-данными. Сессия будет завершена.', confirmText: 'Сбросить данные', danger: true });
-          if (!accepted) return;
-          resetButton.disabled = true;
-          try { await Data.reset(); UI.toast('Демо-данные сброшены', 'success'); setTimeout(function () { global.location.reload(); }, 650); }
-          catch (error) { resetButton.disabled = false; showMutationError(error); }
-        });
-        resetButton.prepend(UI.icon('reset'));
+        var remoteMode = !!(App.supabase && App.supabase.enabled);
+        var modeButton;
+        if (remoteMode) {
+          modeButton = UI.button('Экспорт JSON', 'btn btn-ghost', function () { exportAccounts().catch(showMutationError); }, { 'data-action': 'export-accounts' });
+        } else {
+          modeButton = UI.button('Сбросить демо-данные', 'btn btn-danger', async function () {
+            var accepted = await UI.confirmDialog({ title: 'Сбросить демо-данные?', message: 'Все данные будут заменены исходными демо-данными. Сессия будет завершена.', confirmText: 'Сбросить данные', danger: true });
+            if (!accepted) return;
+            modeButton.disabled = true;
+            try { await Data.reset(); UI.toast('Демо-данные сброшены', 'success'); setTimeout(function () { global.location.reload(); }, 650); }
+            catch (error) { modeButton.disabled = false; showMutationError(error); }
+          });
+          modeButton.prepend(UI.icon('reset'));
+        }
         wrapper.append(
           UI.el('section', { className: 'admin-section' }, [
             UI.el('div', { className: 'section-heading compact' }, [
@@ -1020,9 +1035,15 @@
             UI.el('div', { className: 'account-search card' }, [UI.icon('search'), search]),
             accountList
           ]),
-          UI.el('section', { className: 'danger-zone card' }, [
-            UI.el('div', {}, [UI.el('span', { className: 'eyebrow', text: 'Демо-режим' }), UI.el('h2', { text: 'Сброс данных' }), UI.el('p', { text: 'Сброс вернёт исходные аккаунты, игры, турниры и заявки.' })]),
-            resetButton
+          UI.el('section', { className: remoteMode ? 'admin-section card' : 'danger-zone card' }, [
+            UI.el('div', {}, remoteMode ? [
+              UI.el('span', { className: 'eyebrow', text: 'Общая база' }), UI.el('h2', { text: 'Экспорт данных' }),
+              UI.el('p', { text: 'Скачайте аккаунты без паролей и хэшей.' })
+            ] : [
+              UI.el('span', { className: 'eyebrow', text: 'Демо-режим' }), UI.el('h2', { text: 'Сброс данных' }),
+              UI.el('p', { text: 'Сброс вернёт исходные аккаунты, игры, турниры и заявки.' })
+            ]),
+            modeButton
           ])
         );
         return wrapper;
