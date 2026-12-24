@@ -5,6 +5,7 @@
   var App = global.App = global.App || {};
   App.pages = App.pages || {};
   var bracketViewCleanup = null;
+  var doubleBracketTab = 'winners';
 
   App.stopBracketView = function () {
     if (bracketViewCleanup) {
@@ -132,7 +133,7 @@
     return node;
   }
 
-  function bracketMatchNode(match, roundIndex, matchIndex, user, isAdmin, tournamentId) {
+  function bracketMatchNode(match, roundIndex, matchIndex, user, isAdmin, tournamentId, matchRef) {
     var current = !!(user && ((match.a && UI.bracketSlotMatchesLogin(match.a, user.login)) ||
       (match.b && UI.bracketSlotMatchesLogin(match.b, user.login))));
     var ready = match.status === 'pending' && !!match.a && !!match.b;
@@ -167,7 +168,7 @@
           event.preventDefault();
           event.stopPropagation();
         }
-        Promise.resolve(App.openMatchResult(tournamentId, roundIndex + 1, matchIndex)).catch(function (error) {
+        Promise.resolve(App.openMatchResult(tournamentId, matchRef || roundIndex + 1, matchIndex)).catch(function (error) {
           UI.toast(UI.errorMessage(error, 'Не удалось открыть результат'), 'error');
         });
       };
@@ -197,6 +198,98 @@
       ]),
       UI.el('span', { className: 'champion-complete', text: tournament.status === 'finished' ? 'Турнир завершён!' : 'Чемпион определён' })
     ]);
+  }
+
+  function doubleRoundsNode(rounds, kind, tournament, user, isAdmin) {
+    var wrapper = UI.el('div', { className: 'double-bracket-rounds', dataset: { bracketPath: kind } });
+    (rounds || []).forEach(function (matches, roundIndex) {
+      var column = UI.el('section', { className: 'double-bracket-round card', dataset: { doubleRound: String(roundIndex + 1) } }, [
+        UI.el('h3', { text: kind === 'F' ? (roundIndex === 0 ? 'Большой финал' : 'Реванш') : 'Раунд ' + (roundIndex + 1) })
+      ]);
+      var matchesNode = UI.el('div', { className: 'double-bracket-match-list' });
+      (matches || []).forEach(function (match, matchIndex) {
+        if (!match) return;
+        var ref = kind === 'W' ? roundIndex + 1 : (kind === 'L' ? 'L' + (roundIndex + 1) : (roundIndex === 0 ? 'GF' : 'REMATCH'));
+        var node = bracketMatchNode(match, roundIndex, matchIndex, user, isAdmin, tournament.id, ref);
+        node.setAttribute('data-bracket-path', kind);
+        node.setAttribute('data-match-ref', String(ref));
+        matchesNode.appendChild(node);
+      });
+      if (!(matches || []).length) matchesNode.appendChild(UI.el('p', { className: 'moderation-empty', text: 'Пока нет матчей' }));
+      column.appendChild(matchesNode);
+      wrapper.appendChild(column);
+    });
+    return wrapper;
+  }
+
+  function doublePodium(bracket) {
+    var places = bracket.places || {};
+    var labels = { first: '1 место', second: '2 место', third: '3 место' };
+    var podium = UI.el('div', { className: 'podium', attrs: { 'aria-label': 'Призовые места' } });
+    ['first', 'second', 'third'].forEach(function (key, index) {
+      var slot = places[key] || bracket[key + 'Place'];
+      podium.appendChild(UI.el('article', {
+        className: 'podium-place podium-place-' + (index + 1) + ' card', dataset: { place: String(index + 1) }
+      }, [
+        UI.el('span', { className: 'podium-rank', text: String(index + 1) }),
+        UI.el('div', {}, [
+          UI.el('span', { className: 'eyebrow', text: labels[key] }),
+          UI.el('strong', { text: UI.bracketSlotName(slot) || 'Ожидается' }),
+          UI.el('small', { text: UI.bracketSlotMeta(slot) || 'Место определится после финала' })
+        ])
+      ]));
+    });
+    return podium;
+  }
+
+  function createDoubleBracketSection(tournament, bracket, approvedCount, user) {
+    var isAdmin = !!(user && user.role === 'admin');
+    var section = UI.el('section', { className: 'bracket-section double-bracket-section card reveal', dataset: { bracketSection: 'double' } });
+    var headerActions = UI.el('div', { className: 'bracket-header-actions' });
+    if (isAdmin) {
+      headerActions.appendChild(UI.button('Пересформировать сетку', 'btn btn-primary btn-small', function () {
+        App.generateBracket(tournament.id).catch(function (error) {
+          UI.toast(UI.errorMessage(error, 'Не удалось сформировать сетку'), 'error');
+        });
+      }, { 'data-action': 'generate-bracket' }));
+    }
+    section.appendChild(UI.el('div', { className: 'bracket-header' }, [
+      UI.el('div', {}, [
+        UI.el('span', { className: 'eyebrow', text: 'Двойное исключение · 3v3' }),
+        UI.el('h2', { text: 'Турнирная сетка' }),
+        UI.el('p', { text: 'Проигравшие продолжают в лузерах. Большой финал и реванш определяют 1–2 места.' })
+      ]),
+      headerActions
+    ]));
+    var champion = bracketChampionBanner(bracket, tournament);
+    if (champion) section.appendChild(champion);
+    var panel = UI.el('div', { className: 'double-bracket-panel', attrs: { role: 'tabpanel', id: 'double-bracket-panel' } });
+    var tabs = UI.tabBar([
+      { id: 'winners', label: 'Виннеры' }, { id: 'losers', label: 'Лузеры' },
+      { id: 'final', label: 'Финал' }, { id: 'places', label: 'Места' }
+    ], doubleBracketTab, function (tab) {
+      doubleBracketTab = tab;
+      draw();
+    }, { idPrefix: 'double-bracket-tab', panelId: 'double-bracket-panel', label: 'Части двойной сетки' });
+    function draw() {
+      UI.clear(panel);
+      panel.setAttribute('aria-labelledby', 'double-bracket-tab-' + doubleBracketTab);
+      if (doubleBracketTab === 'losers') {
+        panel.appendChild(doubleRoundsNode(bracket.losersRounds || [], 'L', tournament, user, isAdmin));
+      } else if (doubleBracketTab === 'final') {
+        var finalRounds = [[bracket.grandFinal]];
+        if (bracket.rematch && bracket.rematch.required) finalRounds.push([bracket.rematch]);
+        panel.appendChild(doubleRoundsNode(finalRounds, 'F', tournament, user, isAdmin));
+        if (!bracket.rematch || !bracket.rematch.required) {
+          panel.appendChild(UI.el('p', { className: 'form-hint', text: 'Реванш будет доступен, если победитель лузеров выиграет первый большой финал.' }));
+        }
+      } else if (doubleBracketTab === 'places') panel.appendChild(doublePodium(bracket));
+      else panel.appendChild(doubleRoundsNode(bracket.rounds || [], 'W', tournament, user, isAdmin));
+      UI.initAnimations(panel);
+    }
+    section.append(tabs, panel);
+    draw();
+    return { element: section, matchNodes: {}, positions: [], width: 0, height: 0, hasBracket: false };
   }
 
   function createBracketSection(tournament, bracket, approvedCount, user) {
@@ -521,7 +614,7 @@
       sidebar.appendChild(UI.el('article', { className: 'detail-card card reveal' }, [
         UI.el('span', { className: 'eyebrow', text: 'Правила арены' }),
         UI.el('h3', { text: 'Исключение после поражения' }),
-        UI.el('p', { text: 'Один проигрыш — и ты вне сетки. Удачи!' })
+        UI.el('p', { text: bracket && bracket.doubleElimination ? 'Два поражения — и ты вне сетки. Победители и лузеры играют отдельные ветки.' : 'Один проигрыш — и ты вне сетки. Удачи!' })
       ]));
       if (user && user.role === 'admin') {
         var statusSelect = UI.inlineSelect([
@@ -552,7 +645,9 @@
       }
 
       var layout = UI.el('div', { className: 'detail-layout' }, [mainColumn, sidebar]);
-      var bracketView = createBracketSection(tournament, bracket, approved.length, user);
+      var bracketView = bracket && bracket.doubleElimination
+        ? createDoubleBracketSection(tournament, bracket, approved.length, user)
+        : createBracketSection(tournament, bracket, approved.length, user);
       var page = UI.el('section', { className: 'page-shell tournament-detail page-width' }, [
         back, hero, meta, layout, bracketView.element,
         UI.el('p', { className: 'application-total', text: 'Всего заявок на турнир: ' + applications.length })

@@ -6,6 +6,7 @@
   App.pages = App.pages || {};
   var adminState = {
     tab: 'overview', accountQuery: '', accountGrade: 'all', accountRole: 'all',
+    studentQuery: '', studentGrade: 'all', studentRegistration: 'all',
     applicationTournament: 'all', applicationStatus: 'pending'
   };
   var STATUS_OPTIONS = [
@@ -468,7 +469,7 @@
         formField('Класс', gradeSelect, errors.grade),
         formField('Роль', roleSelect, errors.role, isSelf ? 'Собственный аккаунт нельзя понизить.' : '')
       ]),
-      formField(editing ? 'Новый пароль (необязательно)' : 'Пароль', passwordInput, errors.password, editing ? 'Оставьте пустым, чтобы сохранить текущий пароль. Минимум 6 символов.' : 'Минимум 6 символов.', 'field-password'),
+      editing ? null : formField('Пароль', passwordInput, errors.password, 'Минимум 6 символов. После создания пароль меняется только через административный сброс.', 'field-password'),
       formError,
       UI.el('div', { className: 'modal-actions' }, [cancel, submit])
     );
@@ -502,8 +503,7 @@
         errors.role.textContent = 'Должен остаться хотя бы один админ';
       } else errors.role.textContent = roleValid ? '' : 'Выберите роль';
       errors.role.hidden = roleValid || (!showEmpty && !touched.role);
-      var passwordValid = !passwordInput.value || passwordInput.value.length >= 6;
-      if (!editing && !passwordInput.value) passwordValid = false;
+      var passwordValid = editing || (!!passwordInput.value && passwordInput.value.length >= 6);
       errors.password.textContent = passwordValid ? '' : 'Пароль должен содержать не менее 6 символов';
       errors.password.hidden = passwordValid || (!showEmpty && !touched.password);
       return loginValid && firstValid && lastValid && gradeValid && roleValid && passwordValid;
@@ -527,7 +527,7 @@
           login: loginInput.value.trim(), firstName: firstInput.value.trim(), lastName: lastInput.value.trim(),
           grade: Number(gradeSelect.value), role: roleSelect.value
         };
-        if (passwordInput.value) payload.password = passwordInput.value;
+        if (!editing && passwordInput.value) payload.password = passwordInput.value;
         if (editing) await Data.accounts.update(original.login, payload);
         else await Data.accounts.create(payload);
         modal.close();
@@ -575,9 +575,10 @@
       if (submit.disabled || !validate(true)) return;
       submit.disabled = true;
       try {
-        if (App.supabase && App.supabase.enabled && Data._internal && typeof Data._internal.resetPassword === 'function') {
-          await Data._internal.resetPassword(account.login, passwordInput.value);
-        } else await Data.accounts.update(account.login, { password: passwordInput.value });
+        if (!Data._internal || typeof Data._internal.resetPasswordByAdmin !== 'function') {
+          throw new Error('Админский сброс пароля недоступен');
+        }
+        await Data._internal.resetPasswordByAdmin(account.login, passwordInput.value);
         modal.close();
         UI.toast('Пароль сброшен; старый пароль больше не работает', 'success');
         await refreshAfterMutation();
@@ -741,6 +742,229 @@
     });
   }
 
+  async function openStudentForm(student) {
+    var editing = !!student;
+    var original = editing ? cloneRecord(student) : null;
+    var firstInput = UI.el('input', {
+      attrs: { id: 'student-first-name', name: 'firstName', type: 'text', required: 'required', maxlength: '60' },
+      props: { value: original ? original.firstName : '' }
+    });
+    var lastInput = UI.el('input', {
+      attrs: { id: 'student-last-name', name: 'lastName', type: 'text', required: 'required', maxlength: '60' },
+      props: { value: original ? original.lastName : '' }
+    });
+    var gradeSelect = makeSelect('student-grade', Array.from({ length: 11 }, function (_, index) {
+      return { value: String(index + 1), label: String(index + 1) + ' класс' };
+    }), original ? String(original.grade) : '9');
+    var roleSelect = makeSelect('student-default-role', [
+      { value: 'player', label: 'Игрок' }, { value: 'admin', label: 'Администратор' }
+    ], original ? original.defaultRole : 'player');
+    var formError = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
+    var cancel = UI.button('Отмена', 'btn btn-ghost', function () { modal.close(); });
+    var submit = UI.button(editing ? 'Сохранить ученика' : 'Добавить ученика', 'btn btn-primary', null, { type: 'submit' });
+    var form = UI.el('form', { className: 'student-form admin-form', attrs: { novalidate: 'novalidate' } }, [
+      UI.el('div', { className: 'form-grid-two' }, [
+        formField('Имя', firstInput), formField('Фамилия', lastInput)
+      ]),
+      UI.el('div', { className: 'form-grid-two' }, [
+        formField('Класс', gradeSelect), formField('Роль по умолчанию', roleSelect, null, 'Роль наследуется при регистрации; существующий аккаунт не переназначается.')
+      ]),
+      formError,
+      UI.el('div', { className: 'modal-actions' }, [cancel, submit])
+    ]);
+    var modal = UI.openModal({ title: editing ? 'Редактировать ученика' : 'Добавить ученика', content: form, className: 'student-form-modal admin-modal' });
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      formError.hidden = true;
+      if (!firstInput.value.trim() || !lastInput.value.trim()) {
+        formError.textContent = 'Имя и фамилия обязательны'; formError.hidden = false; return;
+      }
+      submit.disabled = true;
+      try {
+        var payload = {
+          firstName: firstInput.value.trim(), lastName: lastInput.value.trim(),
+          grade: Number(gradeSelect.value), default_role: roleSelect.value
+        };
+        if (editing) await Data.students.update(original.id, payload);
+        else await Data.students.create(payload);
+        modal.close();
+        adminState.tab = 'students';
+        UI.toast(editing ? 'Ученик обновлён' : 'Ученик добавлен в список', 'success');
+        await refreshAfterMutation();
+      } catch (error) {
+        formError.textContent = UI.errorMessage(error, editing ? 'Не удалось обновить ученика' : 'Не удалось добавить ученика');
+        formError.hidden = false;
+      } finally { if (modal.element.isConnected) submit.disabled = false; }
+    });
+  }
+
+  async function deleteStudent(student) {
+    if (!student) return false;
+    var accepted = await UI.confirmDialog({
+      title: 'Удалить ученика?',
+      message: 'Удалить ' + student.firstName + ' ' + student.lastName + ' из школьного списка? Для зарегистрированного ученика сначала нужно удалить аккаунт.',
+      confirmText: 'Удалить', danger: true
+    });
+    if (!accepted) return false;
+    try {
+      var removed = await Data.students.remove(student.id);
+      if (!removed) throw new Error('Ученик не найден');
+      adminState.tab = 'students';
+      UI.toast('Ученик удалён из списка', 'success');
+      await refreshAfterMutation();
+      return true;
+    } catch (error) {
+      showMutationError(error);
+      return false;
+    }
+  }
+
+  async function openStudentImport() {
+    var textarea = UI.el('textarea', {
+      attrs: { id: 'student-import-text', name: 'json', rows: '10', required: 'required', spellcheck: 'false' },
+      props: { placeholder: '[{"firstName":"Иван","lastName":"Петров","grade":9,"default_role":"player"}]' }
+    });
+    var fileInput = UI.el('input', { attrs: { id: 'student-import-file', name: 'file', type: 'file', accept: '.json,application/json' } });
+    var errorElement = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
+    var result = UI.el('p', { className: 'import-result', attrs: { role: 'status' }, props: { hidden: true } });
+    var cancel = UI.button('Закрыть', 'btn btn-ghost', function () { modal.close(); });
+    var submit = UI.button('Импортировать', 'btn btn-primary', null, { type: 'submit' });
+    var form = UI.el('form', { className: 'student-import-form admin-form', attrs: { novalidate: 'novalidate' } }, [
+      UI.el('p', { className: 'form-hint', text: 'Массив объектов: firstName, lastName, grade и необязательный default_role (player/admin).' }),
+      formField('JSON-файл', fileInput), formField('Или вставьте JSON', textarea), errorElement, result,
+      UI.el('div', { className: 'modal-actions' }, [cancel, submit])
+    ]);
+    fileInput.addEventListener('change', function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      if (typeof file.text === 'function') file.text().then(function (text) { textarea.value = text; }).catch(function () {
+        errorElement.textContent = 'Не удалось прочитать файл'; errorElement.hidden = false;
+      });
+      else if (typeof global.FileReader === 'function') {
+        var reader = new global.FileReader();
+        reader.onload = function () { textarea.value = String(reader.result || ''); };
+        reader.readAsText(file);
+      }
+    });
+    var modal = UI.openModal({ title: 'Импорт учеников JSON', content: form, className: 'student-import-modal admin-modal' });
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (submit.disabled) return;
+      var parsed;
+      try { parsed = JSON.parse(textarea.value); }
+      catch (error) { errorElement.textContent = 'Некорректный JSON'; errorElement.hidden = false; return; }
+      if (!Array.isArray(parsed)) { errorElement.textContent = 'JSON должен содержать массив учеников'; errorElement.hidden = false; return; }
+      submit.disabled = true;
+      var added = 0, skipped = 0;
+      try {
+        for (var index = 0; index < parsed.length; index += 1) {
+          try {
+            var record = parsed[index];
+            if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('Некорректная запись');
+            await Data.students.create({
+              id: record.id, firstName: record.firstName, lastName: record.lastName, grade: record.grade,
+              default_role: record.default_role || record.defaultRole || 'player'
+            });
+            added += 1;
+          } catch (error) {
+            if (error && (error.code === 'NETWORK_ERROR' || error.code === 'NOT_AUTHENTICATED' || error.code === 'ADMIN_REQUIRED')) throw error;
+            skipped += 1;
+          }
+        }
+        var message = 'Добавлено ' + added + ', пропущено ' + skipped;
+        result.textContent = message; result.hidden = false;
+        UI.toast(message, skipped ? 'warning' : 'success');
+        adminState.tab = 'students';
+        await refreshAfterMutation();
+      } catch (error) {
+        errorElement.textContent = UI.errorMessage(error, 'Не удалось импортировать учеников'); errorElement.hidden = false;
+      } finally { if (modal.element.isConnected) submit.disabled = false; }
+    });
+  }
+
+  function renderStudentsTab(students, accounts) {
+    var wrapper = UI.el('div', { className: 'admin-tab-students' });
+    var search = UI.el('input', {
+      attrs: { id: 'student-search', type: 'search', placeholder: 'ФИО или ID', autocomplete: 'off' },
+      props: { value: adminState.studentQuery }
+    });
+    var gradeSelect = makeSelect('student-grade-filter', [{ value: 'all', label: 'Все классы' }].concat(
+      Array.from({ length: 11 }, function (_, index) { return { value: String(index + 1), label: String(index + 1) + ' класс' }; })
+    ), adminState.studentGrade, 'form-control student-grade-filter');
+    var registrationSelect = makeSelect('student-registration-filter', [
+      { value: 'all', label: 'Все статусы' }, { value: 'registered', label: 'Зарегистрированы' },
+      { value: 'unregistered', label: 'Не зарегистрированы' }
+    ], adminState.studentRegistration, 'form-control student-registration-filter');
+    var list = UI.el('div', { className: 'student-management-list' });
+    var accountMap = {};
+    accounts.forEach(function (account) { accountMap[account.studentId] = account; });
+    function draw() {
+      var query = normalized(adminState.studentQuery);
+      var filtered = students.filter(function (student) {
+        var account = accountMap[student.id];
+        var registered = !!account || !!student.registered;
+        return (!query || normalized(student.firstName + ' ' + student.lastName + ' ' + student.id).indexOf(query) !== -1) &&
+          (adminState.studentGrade === 'all' || String(student.grade) === String(adminState.studentGrade)) &&
+          (adminState.studentRegistration === 'all' ||
+            (adminState.studentRegistration === 'registered' ? registered : !registered));
+      }).sort(function (a, b) { return (a.lastName + ' ' + a.firstName).localeCompare(b.lastName + ' ' + b.firstName, 'ru'); });
+      UI.clear(list);
+      if (!filtered.length) {
+        list.appendChild(UI.emptyState('users', 'Ученики не найдены', 'Измените фильтры или добавьте ученика.', UI.button('+ Добавить ученика', 'btn btn-primary', function () {
+          openStudentForm().catch(showMutationError);
+        })));
+        return;
+      }
+      var table = UI.el('table', { className: 'students-table data-table' }, [
+        UI.el('thead', {}, [UI.el('tr', {}, ['Ученик', 'Класс', 'Роль при регистрации', 'Статус', 'Аккаунт', 'Действия'].map(function (label) { return UI.el('th', { text: label }); }))]),
+        UI.el('tbody', {}, filtered.map(function (student) {
+          var account = accountMap[student.id];
+          var registered = !!account || !!student.registered;
+          return UI.el('tr', { dataset: { studentId: student.id, registration: registered ? 'registered' : 'unregistered' } }, [
+            cell('Ученик', UI.el('div', {}, [UI.el('strong', { text: student.firstName + ' ' + student.lastName }), UI.el('small', { text: student.id })])),
+            cell('Класс', student.grade + ' класс'),
+            cell('Роль при регистрации', student.defaultRole === 'admin' ? 'Администратор' : 'Игрок'),
+            cell('Статус', UI.statusBadge(registered ? 'approved' : 'pending')),
+            cell('Аккаунт', account ? UI.el('span', { className: 'table-login', text: '@' + account.login }) : UI.el('span', { text: '—' })),
+            cell('Действия', UI.el('div', { className: 'table-actions student-actions' }, [
+              iconButton('edit', 'Редактировать ученика ' + student.firstName + ' ' + student.lastName, 'btn-ghost', function () {
+                openStudentForm(student).catch(showMutationError);
+              }, { 'data-student-edit': student.id }),
+              iconButton('trash', 'Удалить ученика ' + student.firstName + ' ' + student.lastName, registered ? 'btn-ghost is-blocked' : 'btn-danger', function () {
+                deleteStudent(student).catch(showMutationError);
+              }, { 'data-student-delete': student.id, 'aria-disabled': String(registered) })
+            ]), 'table-actions-cell')
+          ]);
+        }))
+      ]);
+      list.appendChild(UI.el('div', { className: 'table-wrap card' }, [table]));
+    }
+    search.addEventListener('input', function () { adminState.studentQuery = search.value; draw(); });
+    gradeSelect.addEventListener('change', function () { adminState.studentGrade = gradeSelect.value; draw(); });
+    registrationSelect.addEventListener('change', function () { adminState.studentRegistration = registrationSelect.value; draw(); });
+    wrapper.append(
+      UI.el('div', { className: 'section-heading account-management-heading' }, [
+        UI.el('div', {}, [UI.el('span', { className: 'eyebrow', text: 'Школьный список' }), UI.el('h2', { text: 'Ученики' }), UI.el('p', { text: 'Ученик исчезает из списка регистрации после создания аккаунта.' })]),
+        UI.el('div', { className: 'account-management-actions' }, [
+          UI.button('Импорт JSON', 'btn btn-ghost', function () { openStudentImport().catch(showMutationError); }, { 'data-action': 'import-students' }),
+          UI.button('+ Добавить ученика', 'btn btn-primary', function () { openStudentForm().catch(showMutationError); }, { 'data-action': 'add-student' })
+        ])
+      ]),
+      UI.el('div', { className: 'account-filters card student-filters' }, [
+        UI.el('label', { className: 'account-search', attrs: { for: 'student-search' } }, [UI.icon('search'), search]),
+        UI.el('label', {}, [UI.el('span', { text: 'Класс' }), gradeSelect]),
+        UI.el('label', {}, [UI.el('span', { text: 'Регистрация' }), registrationSelect])
+      ]),
+      list
+    );
+    draw();
+    return wrapper;
+  }
+
+  App.openStudentForm = openStudentForm;
+  App.deleteStudent = deleteStudent;
+  App.openStudentImport = openStudentImport;
   App.openTournamentForm = openTournamentForm;
   App.deleteTournament = deleteTournament;
   App.openGameForm = openGameForm;
@@ -929,8 +1153,8 @@
   App.pages.admin = {
     async render(context) {
       var main = document.getElementById('app');
-      var results = await Promise.all([Data.accounts.list(), Data.tournaments.list(), Data.applications.list(), Data.games.list()]);
-      var accounts = results[0], tournaments = results[1], applications = results[2], games = results[3];
+      var results = await Promise.all([Data.accounts.list(), Data.tournaments.list(), Data.applications.list(), Data.games.list(), Data.students.list()]);
+      var accounts = results[0], tournaments = results[1], applications = results[2], games = results[3], students = results[4];
       var accountMap = {}, tournamentMap = {}, gameMap = {};
       accounts.forEach(function (account) { accountMap[account.login] = account; });
       tournaments.forEach(function (tournament) { tournamentMap[tournament.id] = tournament; });
@@ -946,7 +1170,8 @@
       });
       var tabs = UI.tabBar([
         { id: 'overview', label: 'Обзор' }, { id: 'tournaments', label: 'Турниры' },
-        { id: 'applications', label: 'Заявки' }, { id: 'games', label: 'Игры' }, { id: 'accounts', label: 'Аккаунты' }
+        { id: 'applications', label: 'Заявки' }, { id: 'games', label: 'Игры' }, { id: 'accounts', label: 'Аккаунты' },
+        { id: 'students', label: 'Ученики' }
       ], adminState.tab, function (tab) {
         adminState.tab = tab;
         tabs.querySelectorAll('.tab-button').forEach(function (button) {
@@ -980,6 +1205,7 @@
         else if (adminState.tab === 'applications') tabContent.appendChild(renderApplications());
         else if (adminState.tab === 'games') tabContent.appendChild(renderGamesTab(games, tournaments));
         else if (adminState.tab === 'accounts') tabContent.appendChild(renderAccountsTab(accounts, applications));
+        else if (adminState.tab === 'students') tabContent.appendChild(renderStudentsTab(students, accounts));
         else tabContent.appendChild(renderOverview());
         UI.initAnimations(tabContent);
       }
@@ -1051,7 +1277,7 @@
               UI.el('p', { text: 'Скачайте аккаунты без паролей и хэшей.' })
             ] : [
               UI.el('span', { className: 'eyebrow', text: 'Демо-режим' }), UI.el('h2', { text: 'Сброс данных' }),
-              UI.el('p', { text: 'Сброс вернёт исходные аккаунты, игры, турниры и заявки.' })
+              UI.el('p', { text: 'Сброс вернёт исходные игры и школьный список, очистит пользовательские данные и завершит сессию.' })
             ]),
             modeButton
           ])

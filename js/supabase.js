@@ -192,7 +192,24 @@
       lastName: row.lastName !== undefined ? row.lastName : row.last_name,
       grade: row.grade,
       role: row.role,
-      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      studentId: row.studentId !== undefined ? row.studentId : row.student_id,
+      points: Number(row.points || 0),
+      tournamentsParticipated: Number(row.tournamentsParticipated !== undefined
+        ? row.tournamentsParticipated : (row.tournaments_participated || 0))
+    };
+  }
+
+  function mapStudent(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      firstName: row.firstName !== undefined ? row.firstName : row.first_name,
+      lastName: row.lastName !== undefined ? row.lastName : row.last_name,
+      grade: Number(row.grade),
+      defaultRole: row.defaultRole !== undefined ? row.defaultRole : (row.default_role || 'player'),
+      registered: row.registered === undefined ? undefined : !!row.registered,
+      accountLogin: row.accountLogin !== undefined ? row.accountLogin : row.account_login
     };
   }
 
@@ -278,7 +295,12 @@
       size: row.size,
       rounds: row.rounds || [],
       champion: row.champion === undefined ? null : row.champion,
-      generatedAt: row.generatedAt !== undefined ? row.generatedAt : row.generated_at
+      generatedAt: row.generatedAt !== undefined ? row.generatedAt : row.generated_at,
+      losersRounds: row.losersRounds !== undefined ? row.losersRounds : (row.losers_rounds || []),
+      grandFinal: row.grandFinal !== undefined ? row.grandFinal : row.grand_final,
+      rematch: row.rematch === undefined ? null : row.rematch,
+      places: row.places || {},
+      doubleElimination: row.doubleElimination !== undefined ? !!row.doubleElimination : !!row.double_elimination
     };
   }
 
@@ -304,8 +326,97 @@
       return accounts.find(function (account) { return normalizeLogin(account.login) === normalized; }) || null;
     }
 
+    async function studentList(filter) {
+      var results = await Promise.all([selectRows('students'), accountList()]);
+      var accounts = results[1];
+      var all = results[0].map(function (row) {
+        var student = mapStudent(row);
+        var account = accounts.find(function (item) {
+          return item.studentId && normalizeLogin(item.studentId) === normalizeLogin(student.id);
+        });
+        student.registered = !!account;
+        student.accountLogin = account ? account.login : null;
+        return student;
+      });
+      if (typeof filter === 'function') return all.filter(filter);
+      if (!filter || typeof filter !== 'object') return all;
+      return all.filter(function (student) {
+        return Object.keys(filter).every(function (key) {
+          if (key === 'registered') return student.registered === !!filter[key];
+          if (key === 'grade') return Number(student.grade) === Number(filter[key]);
+          return student[key] === filter[key];
+        });
+      });
+    }
+
+    async function register(payload) {
+      payload = payload || {};
+      var login = normalizeLogin(payload.login);
+      var password = String(payload.password || '');
+      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(login)) {
+        throw makeError('INVALID_LOGIN', 'Логин: 3–32 символа; латиница, цифры, точка, дефис или underscore');
+      }
+      if (password.length < 6) throw makeError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
+      if (payload.confirmation !== undefined && password !== String(payload.confirmation || '')) {
+        throw makeError('PASSWORD_MISMATCH', 'Пароли не совпадают');
+      }
+      if (payload.acknowledged !== true && payload.acknowledge !== true) {
+        throw makeError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что регистрация необратима');
+      }
+      var studentId = String(payload.studentId || payload.student_id || '').trim();
+      if (!studentId) throw makeError('STUDENT_NOT_FOUND', 'Неверный ученик');
+      var result = await rpc('sa_register', {
+        p_login: login,
+        p_password_hash: await hashPassword(password),
+        p_student_id: studentId
+      }, false);
+      return mapAccount(result);
+    }
+
+    remote.students = {
+      async list(filter) { return studentList(filter); },
+      async get(id) {
+        var students = await studentList();
+        return students.find(function (student) { return String(student.id) === String(id); }) || null;
+      },
+      async available(grade) {
+        var numericGrade = Number(grade);
+        if (!Number.isInteger(numericGrade) || numericGrade < 1 || numericGrade > 11) {
+          throw makeError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
+        }
+        var result = await rpc('sa_available_students', { p_grade: numericGrade }, false);
+        return jsonRows(result).map(mapStudent);
+      },
+      async create(record) {
+        if (!record) throw makeError('INVALID_STUDENT', 'Некорректная запись ученика');
+        var result = await rpc('sa_create_student', { p_record: clone(record) });
+        return mapStudent(result);
+      },
+      async update(id, patch) {
+        if (!id) throw makeError('STUDENT_NOT_FOUND', 'Ученик не найден');
+        var result = await rpc('sa_update_student', { p_student_id: String(id), p_patch: clone(patch) || {} });
+        return mapStudent(result);
+      },
+      async remove(id) {
+        if (!id) throw makeError('STUDENT_NOT_FOUND', 'Ученик не найден');
+        var result = await rpc('sa_delete_student', { p_student_id: String(id) });
+        return !result || result.ok !== false;
+      }
+    };
+
+    remote.register = register;
+
     function bracketWithNames(row, accounts) {
       return hydrate(mapBracket(row), accounts);
+    }
+
+    async function teamWithRoster(row) {
+      if (!row) return null;
+      // teams.roster is derived from the captain and accepted invitations, not
+      // a table column. Hydrate it through the public, hash-free JSON RPC.
+      if (row.roster !== undefined) return mapTeam(row);
+      var result = await rpc('sa_team_json', { p_id: row.id }, false);
+      return mapTeam(result || row);
     }
 
     function jsonRows(value) {
@@ -330,13 +441,6 @@
       return mapAccount(result);
     }
 
-    async function changePasswordHash(login, oldHash, newHash) {
-      await rpc('sa_change_password', {
-        p_login: normalizeLogin(login), p_old_password_hash: String(oldHash || ''), p_new_password_hash: String(newHash || '')
-      }, false);
-      return true;
-    }
-
     remote.accounts = {
       async list() { return accountList(); },
       async get(login) { return accountGet(login); },
@@ -355,13 +459,10 @@
       async update(login, patch) {
         var oldLogin = normalizeLogin(login);
         var changes = clone(patch) || {};
-        if (Object.prototype.hasOwnProperty.call(changes, 'password')) {
-          changes.password_hash = await hashPassword(changes.password);
-          delete changes.password;
-        }
-        if (Object.prototype.hasOwnProperty.call(changes, 'passwordHash')) {
-          changes.password_hash = changes.passwordHash;
-          delete changes.passwordHash;
+        if (Object.prototype.hasOwnProperty.call(changes, 'password') ||
+          Object.prototype.hasOwnProperty.call(changes, 'passwordHash') ||
+          Object.prototype.hasOwnProperty.call(changes, 'password_hash')) {
+          throw makeError('PASSWORD_CHANGE_DISABLED', 'Используйте административный сброс пароля');
         }
         var result = mapAccount(await rpc('sa_update_account', { p_login: oldLogin, p_patch: changes }));
         var current = getActor();
@@ -451,7 +552,7 @@
           if (filter.id !== undefined) filters.id = filter.id;
         }
         var rows = await selectRows('teams', filters);
-        var all = rows.map(mapTeam);
+        var all = await Promise.all(rows.map(teamWithRoster));
         if (typeof filter === 'function') return all.filter(filter);
         if (!filter || typeof filter !== 'object') return all;
         return all.filter(function (team) {
@@ -460,7 +561,7 @@
       },
       async get(id) {
         var rows = await selectRows('teams', { id: id });
-        return rows.length ? mapTeam(rows[0]) : null;
+        return rows.length ? teamWithRoster(rows[0]) : null;
       },
       async create(payload) {
         if (!payload || !payload.tournamentId) throw makeError('INVALID_TEAM', 'Турнир и название команды обязательны');
@@ -689,16 +790,18 @@
       async verifyLogin(login, password) {
         return verifyLoginHash(login, await hashPassword(password));
       },
-      async changePasswordHash(login, oldHash, newHash) {
-        var result = await changePasswordHash(login, oldHash, newHash);
-        setActor(login, newHash);
-        return result;
-      },
-      async resetPassword(login, password) {
+      async register(payload) { return remote.register(payload); },
+      async availableStudents(grade) { return remote.students.available(grade); },
+      async resetPasswordByAdmin(login, password) {
         var passwordHash = await hashPassword(password);
-        await rpc('sa_reset_password', { p_login: normalizeLogin(login), p_password_hash: passwordHash });
+        await rpc('sa_reset_password_by_admin', {
+          p_login: normalizeLogin(login), p_new_password_hash: passwordHash
+        });
         var current = getActor();
-        if (current && current.login === normalizeLogin(login)) setActor(login, passwordHash);
+        if (current && current.login === normalizeLogin(login)) {
+          setActor(login, passwordHash);
+          await remote.session.set(login, await accountGet(login));
+        }
         return true;
       },
       async generateBracket(tournamentId, bracket) {

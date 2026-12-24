@@ -45,8 +45,23 @@
       return account;
     },
 
+    async register(payload) {
+      payload = payload || {};
+      var account = await Data.register({
+        login: payload.login,
+        password: payload.password,
+        confirmation: payload.confirmation,
+        acknowledged: payload.acknowledged,
+        studentId: payload.studentId
+      });
+      // Registration and login are separate operations: the database has already
+      // created the account, and the normal login path establishes the session.
+      return this.login(account.login, String(payload.password || ''));
+    },
+
     async logout() {
       await Data.session.clear();
+      if (remoteEnabled()) App.supabase.clearActor();
       return true;
     },
 
@@ -71,6 +86,7 @@
       }
       var account = await Data.accounts.get(session.login);
       if (!account) {
+        if (remoteEnabled()) App.supabase.clearActor();
         await Data.session.clear();
         return null;
       }
@@ -83,34 +99,6 @@
         } else await Data.session.set(account.login);
       }
       return account;
-    },
-
-    async changePassword(oldPassword, newPassword, confirmation) {
-      var account = await this.getCurrentUser();
-      if (!account) {
-        throw makeError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
-      }
-      if (!remoteEnabled() && !(await Data.verifyPassword(String(oldPassword || ''), account.passwordHash))) {
-        throw makeError('INVALID_OLD_PASSWORD', 'Неверный старый пароль');
-      }
-      var nextPassword = String(newPassword || '');
-      if (nextPassword.length < 6) {
-        throw makeError('PASSWORD_TOO_SHORT', 'Новый пароль должен содержать не менее 6 символов');
-      }
-      if (nextPassword !== String(confirmation || '')) {
-        throw makeError('PASSWORD_MISMATCH', 'Пароли не совпадают');
-      }
-      if (remoteEnabled()) {
-        var oldHash = await Data.hashPassword(String(oldPassword || ''));
-        var newHash = await Data.hashPassword(nextPassword);
-        await Data._internal.changePasswordHash(account.login, oldHash, newHash);
-        // The existing session intentionally remains valid after a password change.
-        return true;
-      }
-      var passwordHash = await Data.hashPassword(nextPassword);
-      await Data.accounts.update(account.login, { passwordHash: passwordHash });
-      // The existing session intentionally remains valid after a password change.
-      return true;
     }
   };
 

@@ -1433,7 +1433,6 @@ end;
 $$;
 
 grant execute on function public.sa_verify_login(text, text) to anon, authenticated;
-grant execute on function public.sa_change_password(text, text, text) to anon, authenticated;
 grant execute on function public.sa_create_account(text, text, jsonb) to anon, authenticated;
 grant execute on function public.sa_update_account(text, text, text, jsonb) to anon, authenticated;
 grant execute on function public.sa_reset_account_password(text, text, text, text) to anon, authenticated;
@@ -1458,6 +1457,7 @@ grant execute on function public.sa_reset_bracket(text, text, text) to anon, aut
 grant execute on function public.sa_restore_tournament(text, text, jsonb) to anon, authenticated;
 grant execute on function public.sa_restore_account(text, text, jsonb) to anon, authenticated;
 
+grant execute on function public.sa_team_json(text) to anon, authenticated;
 grant execute on function public.sa_create_team(text, text, text, text) to anon, authenticated;
 grant execute on function public.sa_invite_to_team(text, text, text, text) to anon, authenticated;
 grant execute on function public.sa_respond_to_invitation(text, text, text, boolean) to anon, authenticated;

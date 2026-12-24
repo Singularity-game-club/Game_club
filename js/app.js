@@ -38,6 +38,8 @@
       return { name: 'team', path: path, params: { id: teamId } };
     }
     if (parts.length === 1 && parts[0] === 'profile') return { name: 'profile', path: path, params: {} };
+    if (parts.length === 1 && parts[0] === 'login') return { name: 'login', path: path, params: {} };
+    if (parts.length === 1 && parts[0] === 'register') return { name: 'register', path: path, params: {} };
     if (parts.length === 1 && parts[0] === 'admin') return { name: 'admin', path: path, params: {} };
     return { name: 'unknown', path: path, params: {} };
   }
@@ -99,12 +101,16 @@
         attrs: { type: 'button', 'data-action': 'logout' }
       }, [UI.icon('logout'), 'Выйти']));
     } else {
-      headerAuth.appendChild(UI.el('button', {
-        className: 'btn btn-ghost login-button', text: 'Войти', attrs: { type: 'button', 'data-action': 'login' }
-      }));
+      headerAuth.append(
+        UI.el('button', {
+          className: 'btn btn-ghost login-button', text: 'Войти', attrs: { type: 'button', 'data-action': 'login' }
+        }),
+        UI.link('Регистрация', '#/register', 'btn btn-ghost register-header-link')
+      );
       mobileAuth.append(
         UI.el('button', { className: 'btn btn-primary mobile-login-button', attrs: { type: 'button', 'data-action': 'login' } }, ['Войти ', UI.icon('arrow')]),
-        UI.el('p', { className: 'mobile-auth-hint', text: 'Аккаунты выдаёт администрация платформы' })
+        UI.link('Создать аккаунт', '#/register', 'btn btn-ghost'),
+        UI.el('p', { className: 'mobile-auth-hint', text: 'Регистрация по школьному списку учеников' })
       );
     }
   }
@@ -190,7 +196,10 @@
       ]),
       errorElement,
       submit,
-      UI.el('p', { className: 'login-hint', text: 'Аккаунты выдаёт администрация платформы' })
+      UI.el('p', { className: 'login-hint' }, [
+        'Нет аккаунта? ', UI.link('Зарегистрироваться', '#/register', 'link-button')
+      ]),
+      UI.el('p', { className: 'form-hint', text: 'Забыли пароль? Обратитесь к администратору лично.' })
     );
     var modal = UI.openModal({
       title: 'Вход в Singularity Arena',
@@ -501,7 +510,7 @@
     realtimeStarted = true;
     // accounts is deliberately not published: its RLS policy and public view
     // are hash-free, but realtime events must not expose account rows.
-    ['games', 'tournaments', 'applications', 'teams', 'invitations', 'brackets'].forEach(function (table) {
+    ['games', 'tournaments', 'applications', 'teams', 'invitations', 'brackets', 'students'].forEach(function (table) {
       Data.subscribe(table, scheduleRealtimeRender);
     });
   }
@@ -814,7 +823,7 @@
 
   async function persistBracket(tournamentId, bracket, status, resultMutation) {
     assertBracketAdmin();
-    if (resultMutation && Data._internal && typeof Data._internal.setMatchResult === 'function') {
+    if (!bracket.doubleElimination && resultMutation && Data._internal && typeof Data._internal.setMatchResult === 'function') {
       await Data._internal.setMatchResult(
         tournamentId, bracket, resultMutation.round, resultMutation.index,
         resultMutation.scoreA, resultMutation.scoreB, !!resultMutation.reset
@@ -1004,7 +1013,7 @@
         var bracketSnapshot = bracketClone(currentBracket);
         var tournamentSnapshot = bracketClone(await Data.tournaments.get(tournamentId));
         bracketApi.applyResult(currentBracket, round, index, a, b);
-        var finished = round === currentBracket.rounds.length;
+        var finished = bracketApi.isFinished ? bracketApi.isFinished(currentBracket) : round === currentBracket.rounds.length;
         await persistBracket(tournamentId, currentBracket, finished ? 'finished' : 'live', {
           round: round, index: index, scoreA: a, scoreB: b, reset: false
         });
