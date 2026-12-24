@@ -20,19 +20,19 @@
   }
 
   function rosterChips(roster) {
-    var list = UI.el('div', { className: 'roster-chips' });
-    String(roster || '').split(',').map(function (name) { return name.trim(); }).filter(Boolean).forEach(function (name) {
-      list.appendChild(UI.el('span', { className: 'roster-chip', text: name }));
-    });
-    return list;
+    return UI.rosterChips(roster);
   }
 
   function participantItem(application, account, format) {
-    if (format !== '1v1' && application.teamName) {
+    if (format !== '1v1' && format !== 'solo' && application.teamName) {
+      var teamTitle = UI.el('strong', { text: application.teamName });
+      if (application.teamId) {
+        teamTitle = UI.link(application.teamName, '#/team/' + encodeURIComponent(application.teamId), 'team-participant-link');
+      }
       return UI.el('li', { className: 'team-participant' }, [
         UI.el('div', { className: 'team-participant-heading' }, [
           UI.el('span', { className: 'team-emoji', text: '🛡️', attrs: { 'aria-hidden': 'true' } }),
-          UI.el('strong', { text: application.teamName })
+          teamTitle
         ]),
         rosterChips(application.roster)
       ]);
@@ -49,6 +49,14 @@
 
   function moderationItem(application, account) {
     var person = account || { login: application.accountLogin, firstName: application.accountLogin, lastName: '', grade: '—' };
+    var identity = UI.el('div', { className: 'moderation-person' }, [
+      UI.el('strong', { text: person.firstName + ' ' + person.lastName }),
+      UI.el('span', { text: person.grade + ' класс' + (application.teamName ? ' · ' + application.teamName : '') })
+    ]);
+    if (application.teamId) {
+      identity.appendChild(UI.link('Открыть команду', '#/team/' + encodeURIComponent(application.teamId), 'link-button'));
+      identity.appendChild(rosterChips(application.roster));
+    }
     var actions = UI.el('div', { className: 'moderation-actions' }, [
       UI.button('Одобрить', 'btn btn-primary btn-small', function () {
         App.moderateApplication(application, 'approved').catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось одобрить заявку'), 'error'); });
@@ -59,10 +67,7 @@
     ]);
     return UI.el('div', { className: 'moderation-item' }, [
       UI.avatar(person),
-      UI.el('div', { className: 'moderation-person' }, [
-        UI.el('strong', { text: person.firstName + ' ' + person.lastName }),
-        UI.el('span', { text: person.grade + ' класс' + (application.teamName ? ' · ' + application.teamName : '') })
-      ]),
+      identity,
       actions
     ]);
   }
@@ -431,15 +436,19 @@
         UI.initAnimations(main);
         return;
       }
+      var user = context && context.user ? context.user : (App.state ? App.state.user : null);
       var results = await Promise.all([
         Data.games.get(tournament.gameId),
         Data.applications.list({ tournamentId: tournament.id }),
         Data.accounts.list(),
-        Data.brackets.get(tournament.id)
+        Data.brackets.get(tournament.id),
+        Data.teams.list({ tournamentId: tournament.id }),
+        user ? Data.invitations.list({ playerLogin: user.login }) : Promise.resolve([])
       ]);
       var game = results[0] || { name: 'Игра', emoji: '🎮', color: '#7C3AED' };
       var applications = results[1], accounts = results[2], bracket = results[3];
-      var user = context && context.user ? context.user : (App.state ? App.state.user : null);
+      var teams = results[4], invitations = results[5];
+      var membership = App.teamUtils && user ? App.teamUtils.findMembership(teams, invitations, user, tournament.id) : null;
       var accountMap = {};
       accounts.forEach(function (account) { accountMap[account.login] = account; });
       var approved = applications.filter(function (application) { return application.status === 'approved'; });
@@ -484,15 +493,30 @@
       ]);
       var mainColumn = UI.el('div', { className: 'detail-main' }, [description, participants]);
 
-      var actionCard = UI.el('article', { className: 'detail-card apply-card card reveal' }, [
-        UI.el('span', { className: 'eyebrow', text: 'Участие' }),
-        UI.el('h2', { text: 'Забронируй место' }),
-        UI.tournamentAction(tournament, user, applications, approved.length, {
+      var actionContent = [];
+      if (membership) {
+        var teamApplication = applications.find(function (application) { return application.teamId === membership.team.id; }) || null;
+        actionContent.push(UI.el('div', { className: 'team-action-status' }, [
+          App.teamUtils.statusBadge(teamApplication ? teamApplication.status : membership.team.status),
+          UI.el('p', { text: membership.role === 'captain' ? 'Вы капитан этой команды' : 'Вы в составе этой команды' })
+        ]));
+        actionContent.push(UI.link('Открыть команду', '#/team/' + encodeURIComponent(membership.team.id), 'btn btn-primary btn-small'));
+        if (membership.role === 'captain' && teamApplication && teamApplication.status === 'pending') {
+          actionContent.push(UI.button('Отозвать заявку', 'btn btn-ghost btn-small', function () {
+            App.withdrawApplication(teamApplication).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось отозвать заявку'), 'error'); });
+          }));
+        }
+      } else {
+        actionContent.push(UI.tournamentAction(tournament, user, applications, approved.length, {
           onLogin: function () { App.requestApplication(tournament.id); },
           onApply: function () { App.openApplication(tournament.id).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось открыть заявку'), 'error'); }); },
           onWithdraw: function (application) { App.withdrawApplication(application).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось отозвать заявку'), 'error'); }); }
-        })
-      ]);
+        }));
+      }
+      var actionCard = UI.el('article', { className: 'detail-card apply-card card reveal' }, [
+        UI.el('span', { className: 'eyebrow', text: 'Участие' }),
+        UI.el('h2', { text: 'Забронируй место' })
+      ].concat(actionContent));
       var sidebar = UI.el('aside', { className: 'detail-sidebar' }, [actionCard]);
       sidebar.appendChild(UI.el('article', { className: 'detail-card card reveal' }, [
         UI.el('span', { className: 'eyebrow', text: 'Правила арены' }),

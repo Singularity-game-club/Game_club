@@ -214,7 +214,9 @@
       status: row.status,
       prize: row.prize,
       createdBy: row.createdBy !== undefined ? row.createdBy : row.created_by,
-      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      invitationTimeoutDays: Number(row.invitationTimeoutDays !== undefined ? row.invitationTimeoutDays :
+        (row.invitation_timeout_days !== undefined ? row.invitation_timeout_days : 7))
     };
   }
 
@@ -224,10 +226,48 @@
       id: row.id,
       tournamentId: row.tournamentId !== undefined ? row.tournamentId : row.tournament_id,
       accountLogin: row.accountLogin !== undefined ? row.accountLogin : row.account_login,
+      teamId: row.teamId !== undefined ? row.teamId : row.team_id,
       teamName: row.teamName !== undefined ? row.teamName : row.team_name,
+      captainLogin: row.captainLogin !== undefined ? row.captainLogin : row.captain_login,
       roster: row.roster,
+      rosterNote: row.rosterNote !== undefined ? row.rosterNote : row.roster_note,
       status: row.status,
-      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      teamStatus: row.teamStatus !== undefined ? row.teamStatus : row.team_status
+    };
+  }
+
+  function mapTeam(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      tournamentId: row.tournamentId !== undefined ? row.tournamentId : row.tournament_id,
+      captainLogin: row.captainLogin !== undefined ? row.captainLogin : row.captain_login,
+      name: row.name,
+      status: row.status,
+      roster: row.roster || [],
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      updatedAt: row.updatedAt !== undefined ? row.updatedAt : row.updated_at,
+      lastWithdrawnApplicationId: row.lastWithdrawnApplicationId !== undefined
+        ? row.lastWithdrawnApplicationId : row.last_withdrawn_application_id
+    };
+  }
+
+  function mapInvitation(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      teamId: row.teamId !== undefined ? row.teamId : row.team_id,
+      invitedLogin: row.invitedLogin !== undefined ? row.invitedLogin : row.invited_login,
+      status: row.status,
+      createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
+      expiresAt: row.expiresAt !== undefined ? row.expiresAt : row.expires_at,
+      reason: row.reason,
+      respondedAt: row.respondedAt !== undefined ? row.respondedAt : row.responded_at,
+      teamName: row.teamName !== undefined ? row.teamName : row.team_name,
+      tournamentId: row.tournamentId !== undefined ? row.tournamentId : row.tournament_id,
+      tournamentTitle: row.tournamentTitle !== undefined ? row.tournamentTitle : row.tournament_title,
+      rejectedInvitations: row.rejectedInvitations || row.rejected_invitations || []
     };
   }
 
@@ -266,6 +306,14 @@
 
     function bracketWithNames(row, accounts) {
       return hydrate(mapBracket(row), accounts);
+    }
+
+    function jsonRows(value) {
+      if (Array.isArray(value)) return value;
+      if (typeof value === 'string') {
+        try { return jsonRows(JSON.parse(value)); } catch (error) { return []; }
+      }
+      return value ? [value] : [];
     }
 
     async function hashPassword(value) {
@@ -393,12 +441,126 @@
       }
     };
 
+    remote.teams = {
+      async list(filter) {
+        var filters = {};
+        if (filter && typeof filter === 'object') {
+          if (filter.tournamentId !== undefined) filters.tournament_id = filter.tournamentId;
+          if (filter.captainLogin !== undefined) filters.captain_login = filter.captainLogin;
+          if (filter.status !== undefined) filters.status = filter.status;
+          if (filter.id !== undefined) filters.id = filter.id;
+        }
+        var rows = await selectRows('teams', filters);
+        var all = rows.map(mapTeam);
+        if (typeof filter === 'function') return all.filter(filter);
+        if (!filter || typeof filter !== 'object') return all;
+        return all.filter(function (team) {
+          return Object.keys(filter).every(function (key) { return team[key] === filter[key]; });
+        });
+      },
+      async get(id) {
+        var rows = await selectRows('teams', { id: id });
+        return rows.length ? mapTeam(rows[0]) : null;
+      },
+      async create(payload) {
+        if (!payload || !payload.tournamentId) throw makeError('INVALID_TEAM', 'Турнир и название команды обязательны');
+        var result = await rpc('sa_create_team', {
+          p_tournament_id: payload.tournamentId,
+          p_team_name: String(payload.name || payload.teamName || '').trim()
+        });
+        return mapTeam(result);
+      }
+    };
+
+    remote.invitations = {
+      async list(filter) {
+        var current = getActor();
+        if (!current) throw makeError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
+        var hasPlayerFilter = filter && (filter.playerLogin || filter.invitedLogin || filter.accountLogin);
+        if (filter && typeof filter === 'object' && filter.id !== undefined && !filter.teamId && !filter.team_id && !hasPlayerFilter) {
+          var foundById = await remote.invitations.get(filter.id);
+          return (foundById ? [foundById] : []).filter(function (invitation) {
+            return Object.keys(filter).every(function (key) { return invitation[key] === filter[key]; });
+          });
+        }
+        var params = {};
+        if (filter && (filter.teamId || filter.team_id)) params.p_team_id = filter.teamId || filter.team_id;
+        else if (filter && (filter.playerLogin || filter.invitedLogin || filter.accountLogin)) {
+          params.p_player_login = filter.playerLogin || filter.invitedLogin || filter.accountLogin;
+        } else params.p_player_login = current.login;
+        var result = await rpc('sa_list_invitations', params);
+        var all = jsonRows(result).map(mapInvitation);
+        if (typeof filter === 'function') return all.filter(filter);
+        if (!filter || typeof filter !== 'object') return all;
+        return all.filter(function (invitation) {
+          return Object.keys(filter).every(function (key) {
+            if (key === 'playerLogin' || key === 'invitedLogin' || key === 'accountLogin') {
+              return normalizeLogin(invitation.invitedLogin) === normalizeLogin(filter[key]);
+            }
+            if (key === 'team_id') return invitation.teamId === filter[key];
+            return invitation[key] === filter[key];
+          });
+        });
+      },
+      async get(id) {
+        var current = getActor();
+        if (!current) throw makeError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
+        var own = await remote.invitations.list({ playerLogin: current.login });
+        var found = own.find(function (item) { return item.id === id; });
+        if (found) return found;
+        var teams = await remote.teams.list();
+        for (var index = 0; index < teams.length; index += 1) {
+          var rows;
+          try {
+            rows = await remote.invitations.list({ teamId: teams[index].id });
+          } catch (error) {
+            if (error && error.code === 'TEAM_ACCESS_DENIED') continue;
+            throw error;
+          }
+          found = rows.find(function (item) { return item.id === id; });
+          if (found) return found;
+        }
+        return null;
+      },
+      async create(payload) {
+        if (!payload || !payload.teamId) throw makeError('TEAM_NOT_FOUND', 'Команда не найдена');
+        var result = await rpc('sa_invite_to_team', {
+          p_team_id: payload.teamId,
+          p_invited_login: normalizeLogin(payload.invitedLogin || payload.login)
+        });
+        return mapInvitation(result);
+      },
+      async respond(id, accept) {
+        var accepted = typeof accept === 'object' && accept !== null ? !!accept.accept : !!accept;
+        var result = await rpc('sa_respond_to_invitation', { p_invitation_id: id, p_accept: accepted });
+        return mapInvitation(result);
+      },
+      async cancel(id) {
+        var result = await rpc('sa_cancel_invitation', { p_invitation_id: id });
+        return mapInvitation(result);
+      },
+      async expire() {
+        return rpc('sa_expire_invitations', {});
+      },
+      async update(id, patch) {
+        if (patch && (patch.status === 'accepted' || patch.status === 'rejected')) {
+          return remote.invitations.respond(id, patch.status === 'accepted');
+        }
+        throw makeError('INVALID_INVITATION_STATUS', 'Статус приглашения изменяется через ответ игрока');
+      },
+      async remove(id) {
+        return remote.invitations.cancel(id);
+      }
+    };
+
     remote.applications = {
       async list(filter) {
         var filters = {};
         if (filter && typeof filter === 'object') {
           if (filter.tournamentId !== undefined) filters.tournament_id = filter.tournamentId;
           if (filter.accountLogin !== undefined) filters.account_login = filter.accountLogin;
+          if (filter.teamId !== undefined) filters.team_id = filter.teamId;
+          if (filter.captainLogin !== undefined) filters.captain_login = filter.captainLogin;
           if (filter.status !== undefined) filters.status = filter.status;
           if (filter.id !== undefined) filters.id = filter.id;
         }
@@ -410,17 +572,23 @@
           return Object.keys(filter).every(function (keyName) { return application[keyName] === filter[keyName]; });
         });
       },
-      async create(application) {
-        if (!application || !application.tournamentId || !application.accountLogin) {
+      async submit(application) {
+        if (!application || !application.tournamentId) {
           throw new Error('Tournament and account are required');
         }
+        var current = getActor();
         var record = clone(application);
+        record.accountLogin = record.accountLogin || record.account_login || (current && current.login);
+        if (!record.accountLogin) throw new Error('Tournament and account are required');
         record.id = record.id || demo.randomId();
-        record.status = record.status || 'pending';
+        record.status = 'pending';
         record.teamName = record.teamName || null;
         record.roster = record.roster || null;
         var result = await rpc('sa_submit_application', { p_application: record });
         return mapApplication(result);
+      },
+      async create(application) {
+        return remote.applications.submit(application);
       },
       async update(id, patch) {
         var changes = clone(patch) || {};

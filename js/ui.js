@@ -98,6 +98,8 @@
     var knownMessages = {
       'Tournament not found': 'Турнир не найден',
       'Application not found': 'Заявка не найдена',
+      'Team not found': 'Команда не найдена',
+      'Invitation not found': 'Приглашение не найдено',
       'Account not found': 'Аккаунт не найден',
       'Tournament and account are required': 'Турнир и аккаунт обязательны',
       'Active application already exists': 'У вас уже есть активная заявка на этот турнир'
@@ -184,6 +186,24 @@
     var normalized = String(login).trim().toLowerCase();
     var candidate = slot.teamName ? slot.captainLogin : slot.login;
     return String(candidate || '').trim().toLowerCase() === normalized;
+  }
+
+  function rosterValues(roster) {
+    var source = Array.isArray(roster) ? roster : String(roster || '').split(',');
+    var result = [];
+    source.forEach(function (item) {
+      var value = String(item === undefined || item === null ? '' : item).trim();
+      if (value && !result.some(function (old) { return old.toLowerCase() === value.toLowerCase(); })) result.push(value);
+    });
+    return result;
+  }
+
+  function rosterChips(roster) {
+    var list = el('div', { className: 'roster-chips' });
+    rosterValues(roster).forEach(function (name) {
+      list.appendChild(el('span', { className: 'roster-chip', text: name }));
+    });
+    return list;
   }
 
   var STATUS = {
@@ -700,6 +720,8 @@
     clear: clear,
     button: button,
     link: link,
+    rosterValues: rosterValues,
+    rosterChips: rosterChips,
     safeColor: safeColor,
     errorMessage: errorMessage,
     initials: initials,

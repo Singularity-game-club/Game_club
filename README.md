@@ -1,6 +1,6 @@
 # Singularity Arena
 
-Школьная киберспортивная платформа «Singularity Arena»: авторизация, каталог игр и турниров, заявки, турнирные сетки и панель администратора. Этапы 1–4 сохранены; этап 5 добавляет общую Supabase-базу, realtime и RLS, а также исправляет имя `mikhaylova.a` на **Арина Михайлова**.
+Школьная киберспортивная платформа «Singularity Arena»: авторизация, каталог игр и турниров, заявки, турнирные сетки и панель администратора. Этапы 1–7 сохранены; этап 5 добавляет общую Supabase-базу, realtime и RLS, этап 7 — формат `solo`, а этап 8 — команды и приглашения для турниров `3v3`/`5v5`.
 
 Проект использует обычные HTML, CSS и классические JavaScript-файлы: без фреймворков, сборки, пакетного менеджера и ES-модулей. Hash-роутер и `textContent`-рендер работают и на статическом хостинге, и через `file://` в демо-режиме.
 
@@ -20,10 +20,11 @@ python3 -m http.server 8080 --bind 0.0.0.0
 
 1. Откройте project в [Supabase Studio](https://supabase.com/dashboard) и перейдите в **SQL Editor**.
 2. Выполните `supabase/migrations/001_init.sql` — создаст таблицы, RLS-политики, `public_accounts`, RPC-функции и публикации realtime.
-3. После успешного выполнения миграции выполните `supabase/seed.sql` — только games (3 игры) и accounts (13 аккаунтов с SHA-256-хэшами). Турниры и заявки seed не создаёт.
-4. Проверьте, что в `js/config.js` указаны URL и publishable key вашего project. Файлы миграции и seed намеренно **не применяются автоматически** из репозитория.
+3. Выполните `supabase/migrations/002_team_invitations.sql` после `001_init.sql`. Миграция добавляет команды, приглашения, таймауты, командные RPC и реaltime-публикации; она безопасна для повторного запуска и не удаляет данные.
+4. После успешного выполнения миграций выполните `supabase/seed.sql` — только games (3 игры) и accounts (13 аккаунтов с SHA-256-хэшами). Турниры, заявки, команды и приглашения seed не создаёт; `sa_seed_version` остаётся `2`.
+5. Проверьте, что в `js/config.js` указаны URL и publishable key вашего project. Файлы миграции и seed намеренно **не применяются автоматически** из репозитория.
 
-Seed использует `ON CONFLICT DO NOTHING` и не перезаписывает существующие данные. Повторный seed не сбрасывает пароли или пользовательские турниры и заявки.
+Seed использует `ON CONFLICT DO NOTHING` и не перезаписывает существующие данные. Повторный seed не сбрасывает пароли, пользовательские турниры, заявки, команды и приглашения.
 
 ## Публикация
 
@@ -52,13 +53,17 @@ Seed использует `ON CONFLICT DO NOTHING` и не перезаписы�
 ## Что реализовано
 
 - Тёмная неоновая дизайн-система, адаптивные карточки/таблицы, canvas-фоны, доступные модальные окна, тосты и клавиатурная навигация.
-- Hash-роутинг: `#/`, `#/tournaments`, `#/tournament/{id}`, `#/profile`, `#/admin`.
+- Hash-роутинг: `#/`, `#/tournaments`, `#/tournament/{id}`, `#/team/{id}`, `#/profile`, `#/admin`.
 - Вход по выданным логину и паролю, роли `admin`/`player`, защищённые маршруты и выход.
 - Каталог турниров с поиском, фильтрами, сортировкой и пустыми состояниями; детальная страница с участниками и составами.
 - Подача и отзыв заявок, защита от дублей, лимиты мест и модерация администратором.
 - Single-elimination сетки: Fisher–Yates, BYE, передача победителей, счёт, чемпион, рекурсивный сброс следующих результатов.
 - Управление играми и аккаунтами, JSON-импорт/экспорт, каскадные удаления и protections для последнего админа, self-delete/demote и участников сетки.
 - Этап 5: общий backend, realtime-подписки и повторный рендер затронутых представлений, индикатор режима в футере и сообщение `Нет связи с сервером` при сетевом сбое.
+- Этап 8: капитан создаёт команду для `3v3`/`5v5`, приглашает игроков, отвечает на приглашения и отправляет командную заявку. Размер состава проверяется на стороне адаптера и SQL; один игрок не может одновременно быть в нескольких командах турнира.
+- Приглашения имеют срок `1`, `2`, `3`, `5` или `7` дней. Таймер обновляет остаток, а истёкшие приглашения помечаются как `expired`; teams/invitations добавлены в realtime-подписки.
+- Undo командной заявки привязан к id именно отозванной заявки; legacy solo-заявки и снимки турниров без `teams`/`invitations` продолжают восстанавливаться.
+- В профиле есть вкладка «Приглашения», а в админке — срок приглашения при создании/редактировании турнира и модерация командных заявок.
 
 ### Исправление имени
 
@@ -66,9 +71,9 @@ Seed использует `ON CONFLICT DO NOTHING` и не перезаписы�
 
 ## Данные и API
 
-В демо mode ключи `localStorage` используют префикс `sa_`: `sa_accounts`, `sa_games`, `sa_tournaments`, `sa_applications`, `sa_brackets`, `sa_session` и `sa_seed_version`. Сессия содержит только `{ login, role, ts }`; credential для authenticated RPC живёт только в оперативной памяти до перезагрузки. В общем режиме после перезагрузки требуется повторный вход.
+В демо mode ключи `localStorage` используют префикс `sa_`: `sa_accounts`, `sa_games`, `sa_tournaments`, `sa_applications`, `sa_teams`, `sa_invitations`, `sa_brackets`, `sa_session` и `sa_seed_version`. Сессия содержит только `{ login, role, ts }`; credential для authenticated RPC живёт только в оперативной памяти до перезагрузки. В общем режиме после перезагрузки требуется повторный вход.
 
-Публичный асинхронный API сохранён: `Data.accounts`, `Data.games`, `Data.tournaments`, `Data.applications`, `Data.brackets`, `Data.session`, `Data.reset`, а также `Data.subscribe(table, cb)`. Объекты по-прежнему используют camelCase (`firstName`, `gameId`, `maxSlots`, `accountLogin` и т. п.). Remote-адаптер читает `from(...).select()` и вызывает authenticated `rpc('sa_*', ...)`; демо `subscribe` является no-op.
+Публичный асинхронный API сохранён: `Data.accounts`, `Data.games`, `Data.tournaments`, `Data.applications`, `Data.teams`, `Data.invitations`, `Data.brackets`, `Data.session`, `Data.reset`, а также `Data.subscribe(table, cb)`. Объекты по-прежнему используют camelCase (`firstName`, `gameId`, `maxSlots`, `accountLogin` и т. п.). Remote-адаптер читает `from(...).select()` и вызывает authenticated `rpc('sa_*', ...)`; демо `subscribe` является no-op.
 
 Порядок обычных script-тегов: `config.js` → Supabase UMD (`window.supabase`) → `supabase.js` → `data.js` → `auth.js` → `ui.js` → `pages/*.js` → `app.js`. Создаётся один Supabase client. При пустой конфигурации или недоступном CDN включается демо-адаптер.
 
@@ -77,7 +82,7 @@ Seed использует `ON CONFLICT DO NOTHING` и не перезаписы�
 - Publishable browser key в `js/config.js` — нормальная практика для Supabase; он не является secret service key.
 - Пароли в демо-сидах и seed хранятся как SHA-256 hex-хэши, а не в открытом виде. Demo и remote mode всегда используют SHA-256, включая pure-JS fallback; legacy FNV verification сохранена только для старых локальных демо-данных. Это учебная схема, а не замена современного password hashing с солью.
 - Прямой `SELECT` на `accounts` закрыт для `anon` и `authenticated`; публичный `public_accounts` view явно перечисляет поля и не содержит `password_hash`.
-- RLS включена на всех таблицах. Чтение games/tournaments/applications/brackets публичное; все writes выполняются через `SECURITY DEFINER` RPC с проверкой login, hash и role.
+- RLS включена на всех таблицах. Чтение games/tournaments/applications/brackets/teams публичное; приглашения доступны через проверенные RPC владельцу, капитану, принятому участнику команды или администратору. Все writes выполняются через `SECURITY DEFINER` RPC с проверкой login, hash и role.
 - RPC проверяют duplicate/slot limits, own-pending withdrawal, admin approval limits, delete restrictions, self-delete/demote, last-admin, account-authorship и bracket-participant protections. В общем режиме турнир с результатами или чемпионом нельзя удалить; незавершённые турниры сохраняют каскадное удаление заявок и сетки.
 - **Это учебный проект. Для production нужен Supabase Auth, безопасное хранение хэшей паролей и пересмотр модели авторизации; текущая custom hash/RPC-схема недостаточно безопасна для реальных пользовательских данных.**
 
@@ -95,9 +100,11 @@ js/ui.js                 компоненты, тосты, модалки и а�
 js/pages/home.js
 js/pages/tournaments.js
 js/pages/tournament.js
+js/pages/team.js           команды, приглашения и таймеры
 js/pages/profile.js
 js/pages/admin.js
 supabase/migrations/001_init.sql
+supabase/migrations/002_team_invitations.sql
 supabase/seed.sql
 ```
 
@@ -108,4 +115,4 @@ for file in js/*.js js/pages/*.js; do node --check "$file"; done
 git diff --check
 ```
 
-Затем в демо-режиме проверьте регрессию этапов 1–4, вход `piterkin.i` и `arsentyev.v`, отклонение неправильного пароля и точечную Arina-миграцию без сброса турниров. В Supabase после ручного запуска SQL проверьте оба входа, закрытие accounts SELECT, отсутствие `password_hash`, отклонение invalid mutations, realtime между двумя браузерами для tournaments/applications/approval и ширины 360/1440 px без overflow и console errors. Эти remote-проверки требуют фактического выполнения миграции и seed в Studio.
+Затем в демо-режиме проверьте регрессию этапов 1–7, вход `piterkin.i` и `arsentyev.v`, отклонение неправильного пароля и точечную Arina-миграцию без сброса турниров. Дополнительно проверьте создание команды, два приглашения, ответ игрока, размер состава `3v3`/`5v5`, истечение срока и модерацию заявки. В Supabase после ручного запуска SQL выполните `001_init.sql` → `002_team_invitations.sql` → `seed.sql`, проверьте оба входа, закрытие accounts SELECT, отсутствие `password_hash`, отклонение invalid mutations, realtime между двумя браузерами для tournaments/applications/teams/invitations/approval и ширины 360/1440 px без overflow и console errors. Эти remote-проверки требуют фактического выполнения миграции и seed в Studio.

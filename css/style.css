@@ -4731,3 +4731,254 @@ input[type='color'] {
 .toast-text {
   overflow-wrap: anywhere;
 }
+
+/* Stage 8 — team rosters, invitations and expiry feedback. */
+.team-page .page-heading {
+  margin-bottom: 24px;
+}
+
+.team-heading .eyebrow {
+  color: var(--cyan);
+}
+
+.team-roster-card,
+.invitations-card {
+  min-width: 0;
+}
+
+.team-roster-chips {
+  margin-top: 16px;
+}
+
+.roster-chip.is-captain {
+  color: var(--cyan);
+  border-color: rgba(34, 211, 238, 0.45);
+}
+
+.team-player-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 12px 0;
+  gap: 8px;
+}
+
+.team-player-choice {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 10px;
+  background: rgba(7, 7, 15, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+  gap: 9px;
+}
+
+.team-player-choice:hover {
+  border-color: var(--violet-400);
+}
+
+.team-player-choice.is-pending {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.team-player-choice input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--cyan);
+}
+
+.team-player-choice span,
+.team-player-choice strong,
+.team-player-choice small {
+  display: block;
+  min-width: 0;
+}
+
+.team-player-choice strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-player-choice small {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.team-invite-form,
+.team-create-form,
+.team-submit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-invite-form input:not([type='checkbox']),
+.team-create-form input,
+.team-submit-form textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--text-primary);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  outline: none;
+}
+
+.team-submit-form textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.team-invite-form input:focus,
+.team-create-form input:focus,
+.team-submit-form textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--glow-cyan);
+}
+
+.invitation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.invitation-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 13px;
+  background: rgba(7, 7, 15, 0.25);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  gap: 10px;
+}
+
+.invitation-person {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+
+.invitation-person > div {
+  min-width: 0;
+}
+
+.invitation-person strong,
+.invitation-person span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.invitation-person span {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.invitation-meta {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.invitation-timer {
+  color: var(--amber, #fbbf24);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.invitation-reason {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.invitation-item .moderation-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+
+.team-participant-heading a {
+  color: inherit;
+}
+
+.team-participant-heading a:hover {
+  color: var(--cyan);
+}
+
+.team-action-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  gap: 8px;
+}
+
+.team-action-status p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 700px) {
+  .team-player-choices {
+    grid-template-columns: 1fr;
+  }
+
+  .invitation-item {
+    grid-template-columns: 1fr;
+  }
+
+  .invitation-meta {
+    align-items: flex-start;
+    flex-direction: row;
+  }
+
+  .invitation-item .moderation-actions {
+    justify-content: flex-start;
+  }
+
+  .invitation-item .moderation-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+.profile-main-section {
+  min-width: 0;
+}
+
+.profile-tab-panel {
+  min-width: 0;
+}
+
+.invitation-links {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.invitation-links .link-button {
+  padding: 0;
+}
+
+.team-profile-link {
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+@media (max-width: 700px) {
+  .invitation-links {
+    grid-column: 1;
+  }
+}
