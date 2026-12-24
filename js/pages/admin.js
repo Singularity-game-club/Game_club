@@ -234,7 +234,7 @@
 
   var GAME_EMOJIS = ['🌟', '👑', '⚔️', '🚀', '🐉️', '🏆', '🕹️', '🧙', '🔥'];
   var GAME_COLORS = ['#7C3AED', '#22D3EE', '#E879F9', '#FBBF24', '#A3E635', '#FF7A1A', '#4C8DFF', '#F87171'];
-  var GAME_FORMATS = ['1v1', '3v3', '5v5'];
+  var GAME_FORMATS = ['1v1', '3v3', '5v5', 'solo'];
 
   async function openGameForm(game) {
     var games = await Data.games.list();

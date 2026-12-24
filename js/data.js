@@ -216,7 +216,7 @@
   }
 
   var GAME_SEEDS = [
-    { id: 'g-brawl', name: 'Brawl Stars', emoji: '🌟', color: '#FFC53D', formats: ['1v1', '3v3'] },
+    { id: 'g-brawl', name: 'Brawl Stars', emoji: '🌟', color: '#FFC53D', formats: ['1v1', '3v3', 'solo'] },
     { id: 'g-cr', name: 'Clash Royale', emoji: '👑', color: '#4C8DFF', formats: ['1v1'] },
     { id: 'g-cs2', name: 'Counter-Strike 2', emoji: '🎯', color: '#FF7A1A', formats: ['1v1', '5v5'] }
   ];
@@ -413,8 +413,8 @@
       throw mutationError('INVALID_GAME_FORMATS', 'Выберите хотя бы один формат');
     }
     formats = formats.map(function (format) { return String(format); });
-    if (formats.some(function (format) { return ['1v1', '3v3', '5v5'].indexOf(format) < 0; })) {
-      throw mutationError('INVALID_GAME_FORMATS', 'Формат должен быть 1v1, 3v3 или 5v5');
+    if (formats.some(function (format) { return ['1v1', '3v3', '5v5', 'solo'].indexOf(format) < 0; })) {
+      throw mutationError('INVALID_GAME_FORMATS', 'Формат должен быть 1v1, 3v3, 5v5 или solo');
     }
     return { name: name, emoji: emoji, color: color.toUpperCase(), formats: formats };
   }
@@ -779,7 +779,7 @@
         record.emoji = record.emoji || '🌟';
         record.color = record.color || '#7C3AED';
         if (record.formats !== undefined && !Array.isArray(record.formats)) {
-          throw mutationError('INVALID_GAME_FORMATS', 'Форматы должны быть массивом 1v1, 3v3 или 5v5');
+          throw mutationError('INVALID_GAME_FORMATS', 'Форматы должны быть массивом 1v1, 3v3, 5v5 или solo');
         }
         record.formats = Array.isArray(record.formats) ? record.formats : ['1v1'];
         var validated = validateGameFields(record);

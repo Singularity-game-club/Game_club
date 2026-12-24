@@ -346,7 +346,7 @@
         record.emoji = record.emoji || '🌟';
         record.color = record.color || '#7C3AED';
         if (record.formats !== undefined && !Array.isArray(record.formats)) {
-          throw makeError('INVALID_GAME_FORMATS', 'Форматы должны быть массивом 1v1, 3v3 или 5v5');
+          throw makeError('INVALID_GAME_FORMATS', 'Форматы должны быть массивом 1v1, 3v3, 5v5 или solo');
         }
         record.formats = Array.isArray(record.formats) ? record.formats : ['1v1'];
         var result = await rpc('sa_create_game', { p_record: record });

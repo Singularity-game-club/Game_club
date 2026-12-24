@@ -208,9 +208,9 @@ begin
   end if;
   if exists (
     select 1 from jsonb_array_elements_text(p_formats) as f(value)
-    where value not in ('1v1', '3v3', '5v5')
+    where value not in ('1v1', '3v3', '5v5', 'solo')
   ) then
-    perform public.sa_raise('INVALID_GAME_FORMATS', 'Формат должен быть 1v1, 3v3 или 5v5');
+    perform public.sa_raise('INVALID_GAME_FORMATS', 'Формат должен быть 1v1, 3v3, 5v5 или solo');
   end if;
 end;
 $$;
