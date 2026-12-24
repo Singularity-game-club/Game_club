@@ -3,7 +3,7 @@
 -- Games and accounts only. Passwords are stored as SHA-256 hexadecimal hashes.
 
 insert into public.games (id, name, emoji, color, formats) values
-  ('g-brawl', 'Brawl Stars', '🌟', '#FFC53D', array['1v1', '3v3']),
+  ('g-brawl', 'Brawl Stars', '🌟', '#FFC53D', array['1v1', '3v3', 'solo']),
   ('g-cr', 'Clash Royale', '👑', '#4C8DFF', array['1v1']),
   ('g-cs2', 'Counter-Strike 2', '🎯', '#FF7A1A', array['1v1', '5v5'])
 on conflict do nothing;
