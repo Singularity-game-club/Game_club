@@ -11,6 +11,8 @@
 
   var routeSequence = 0;
   var eventsBound = false;
+  var realtimeStarted = false;
+  var realtimeTimer = null;
   var heroCleanup = null;
   var confettiCleanup = null;
 
@@ -236,7 +238,9 @@
       openLogin({ redirect: global.location.hash || '#/' });
       return;
     }
-    App.openApplication(tournamentId);
+    App.openApplication(tournamentId).catch(function (error) {
+      UI.toast(UI.errorMessage(error, 'Не удалось открыть заявку'), 'error');
+    });
   }
 
   async function consumePendingAction(sequence) {
@@ -458,6 +462,26 @@
     if (scrim) scrim.addEventListener('click', closeMobile);
     var year = document.getElementById('footer-year');
     if (year) year.textContent = String(new Date().getFullYear());
+    var mode = document.getElementById('footer-mode');
+    if (mode) mode.textContent = App.supabase && App.supabase.enabled ? 'Общая база' : 'Демо-режим (локально)';
+  }
+
+  function scheduleRealtimeRender() {
+    if (realtimeTimer) global.clearTimeout(realtimeTimer);
+    realtimeTimer = global.setTimeout(function () {
+      realtimeTimer = null;
+      if (typeof App.renderRoute === 'function') App.renderRoute();
+    }, 140);
+  }
+
+  function startRealtimeSubscriptions() {
+    if (realtimeStarted || !App.supabase || !App.supabase.enabled || typeof Data.subscribe !== 'function') return;
+    realtimeStarted = true;
+    // accounts is deliberately not published: its RLS policy and public view
+    // are hash-free, but realtime events must not expose account rows.
+    ['games', 'tournaments', 'applications', 'brackets'].forEach(function (table) {
+      Data.subscribe(table, scheduleRealtimeRender);
+    });
   }
 
   function renderError(error) {
@@ -743,7 +767,9 @@
       if (match.status === 'bye') propagateBracketWinner(bracket, 1, match.index, match.winner);
     });
     assertBracketAdmin();
-    await Data.brackets.set(tournamentId, bracket);
+    if (Data._internal && typeof Data._internal.generateBracket === 'function') {
+      await Data._internal.generateBracket(tournamentId, bracket);
+    } else await Data.brackets.set(tournamentId, bracket);
     await Data.tournaments.update(tournamentId, { status: 'live' });
     return bracket;
   }
@@ -762,9 +788,14 @@
   };
   App.bracket = bracketApi;
 
-  async function persistBracket(tournamentId, bracket, status) {
+  async function persistBracket(tournamentId, bracket, status, resultMutation) {
     assertBracketAdmin();
-    await Data.brackets.set(tournamentId, bracket);
+    if (resultMutation && Data._internal && typeof Data._internal.setMatchResult === 'function') {
+      await Data._internal.setMatchResult(
+        tournamentId, bracket, resultMutation.round, resultMutation.index,
+        resultMutation.scoreA, resultMutation.scoreB, !!resultMutation.reset
+      );
+    } else await Data.brackets.set(tournamentId, bracket);
     await Data.tournaments.update(tournamentId, { status: status });
   }
 
@@ -950,7 +981,9 @@
         var tournamentSnapshot = bracketClone(await Data.tournaments.get(tournamentId));
         bracketApi.applyResult(currentBracket, round, index, a, b);
         var finished = round === currentBracket.rounds.length;
-        await persistBracket(tournamentId, currentBracket, finished ? 'finished' : 'live');
+        await persistBracket(tournamentId, currentBracket, finished ? 'finished' : 'live', {
+          round: round, index: index, scoreA: a, scoreB: b, reset: false
+        });
         if (modal.element.isConnected !== false) modal.close();
         bracketUndoToast(finished ? 'Турнир завершён!' : 'Результат матча сохранён', tournamentId, bracketSnapshot, tournamentSnapshot);
         await App.renderRoute();
@@ -982,7 +1015,7 @@
       var bracketSnapshot = bracketClone(bracket);
       var tournamentSnapshot = bracketClone(await Data.tournaments.get(tournamentId));
       bracketApi.resetResult(bracket, round, index);
-      await persistBracket(tournamentId, bracket, 'live');
+      await persistBracket(tournamentId, bracket, 'live', { round: round, index: index, reset: true });
       bracketUndoToast('Результат матча сброшен', tournamentId, bracketSnapshot, tournamentSnapshot);
       await App.renderRoute();
       return true;
@@ -1155,7 +1188,9 @@
   };
 
   async function init() {
-    bindEvents(); setMobile(false); renderHeader(); await App.renderRoute();
+    bindEvents(); setMobile(false); renderHeader();
+    await App.renderRoute();
+    startRealtimeSubscriptions();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

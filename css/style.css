@@ -1943,9 +1943,15 @@ div[id] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   color: var(--text-muted);
   font-size: 12px;
   gap: 16px;
+}
+
+.footer-mode {
+  color: var(--cyan);
+  white-space: nowrap;
 }
 
 /* ---------- Forms and modal ---------- */

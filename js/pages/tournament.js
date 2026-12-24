@@ -201,7 +201,9 @@
     if (isAdmin) {
       var enough = approvedCount >= 2;
       generateButton = UI.button('Сформировать сетку', 'btn btn-primary btn-small', function () {
-        App.generateBracket(tournament.id);
+        App.generateBracket(tournament.id).catch(function (error) {
+          UI.toast(UI.errorMessage(error, 'Не удалось сформировать сетку'), 'error');
+        });
       }, { 'data-action': 'generate-bracket' });
       if (!enough) {
         generateButton.textContent = 'Нужно минимум 2 одобренных участника';
@@ -487,8 +489,8 @@
         UI.el('h2', { text: 'Забронируй место' }),
         UI.tournamentAction(tournament, user, applications, approved.length, {
           onLogin: function () { App.requestApplication(tournament.id); },
-          onApply: function () { App.openApplication(tournament.id); },
-          onWithdraw: function (application) { App.withdrawApplication(application); }
+          onApply: function () { App.openApplication(tournament.id).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось открыть заявку'), 'error'); }); },
+          onWithdraw: function (application) { App.withdrawApplication(application).catch(function (error) { UI.toast(UI.errorMessage(error, 'Не удалось отозвать заявку'), 'error'); }); }
         })
       ]);
       var sidebar = UI.el('aside', { className: 'detail-sidebar' }, [actionCard]);

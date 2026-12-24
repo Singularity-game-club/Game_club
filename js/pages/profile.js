@@ -51,7 +51,11 @@
         }
         var actions = UI.el('div', { className: 'application-actions' });
         if (application.status === 'pending') {
-          actions.appendChild(UI.button('Отозвать', 'btn btn-ghost btn-small', function () { App.withdrawApplication(application); }));
+          actions.appendChild(UI.button('Отозвать', 'btn btn-ghost btn-small', function () {
+            App.withdrawApplication(application).catch(function (error) {
+              UI.toast(UI.errorMessage(error, 'Не удалось отозвать заявку'), 'error');
+            });
+          }));
         } else if (application.status === 'rejected') {
           actions.append(
             UI.el('span', { className: 'reapply-hint', text: 'Можно подать снова' }),
