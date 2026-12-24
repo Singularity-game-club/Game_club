@@ -25,11 +25,7 @@
   }
 
   function rosterChips(roster) {
-    var list = UI.el('div', { className: 'roster-chips' });
-    String(roster || '').split(',').map(function (name) { return name.trim(); }).filter(Boolean).forEach(function (name) {
-      list.appendChild(UI.el('span', { className: 'roster-chip', text: name }));
-    });
-    return list;
+    return UI.rosterChips(roster);
   }
 
   function cell(label, content, className) {
@@ -119,6 +115,9 @@
     var prizeInput = UI.el('input', { attrs: { id: 'tournament-prize', name: 'prize', type: 'text' }, props: { value: tournament ? (tournament.prize || '') : 'Грамота' } });
     var descriptionInput = UI.el('textarea', { attrs: { id: 'tournament-description', name: 'description', rows: '4' }, props: { value: tournament ? (tournament.description || '') : '' } });
     var statusSelect = makeSelect('tournament-status', STATUS_OPTIONS, tournament ? tournament.status : 'soon');
+    var timeoutSelect = makeSelect('tournament-invitation-timeout', [1, 2, 3, 5, 7].map(function (value) {
+      return { value: String(value), label: value + ' дн.' };
+    }), String(tournament && tournament.invitationTimeoutDays ? tournament.invitationTimeoutDays : 7));
     form.append(
       field('Название', titleInput, 'title'),
       field('Игра', gameSelect, 'gameId'),
@@ -127,6 +126,7 @@
       field('Дата и время', dateInput, 'startDate'),
       field('Приз', prizeInput, 'prize'),
       field('Статус', statusSelect, 'status'),
+      field('Срок приглашения', timeoutSelect, 'invitationTimeoutDays', 'Доступны 1, 2, 3, 5 или 7 дней'),
       field('Описание', descriptionInput, 'description')
     );
     var formError = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
@@ -144,11 +144,13 @@
       var checks = {
         title: titleValid, gameId: !!currentGame, format: formatValid,
         maxSlots: [4, 8, 16, 32].indexOf(Number(slotsSelect.value)) !== -1,
-        startDate: dateValid, status: statusValid
+        startDate: dateValid, status: statusValid,
+        invitationTimeoutDays: [1, 2, 3, 5, 7].indexOf(Number(timeoutSelect.value)) !== -1
       };
       var messages = {
         title: 'Название должно содержать от 3 до 60 символов', gameId: 'Выберите игру', format: 'Выберите формат игры',
-        maxSlots: 'Выберите количество мест', startDate: 'Укажите корректную дату и время', status: 'Выберите статус'
+        maxSlots: 'Выберите количество мест', startDate: 'Укажите корректную дату и время', status: 'Выберите статус',
+        invitationTimeoutDays: 'Выберите срок от 1 до 7 дней'
       };
       Object.keys(checks).forEach(function (key) {
         if (!errors[key]) return;
@@ -159,9 +161,10 @@
     }
     var controlKeys = {
       'tournament-title': 'title', 'tournament-game': 'gameId', 'tournament-format': 'format',
-      'tournament-max-slots': 'maxSlots', 'tournament-start-date': 'startDate', 'tournament-status': 'status'
+      'tournament-max-slots': 'maxSlots', 'tournament-start-date': 'startDate', 'tournament-status': 'status',
+      'tournament-invitation-timeout': 'invitationTimeoutDays'
     };
-    [titleInput, gameSelect, formatSelect, slotsSelect, dateInput, statusSelect].forEach(function (control) {
+    [titleInput, gameSelect, formatSelect, slotsSelect, dateInput, statusSelect, timeoutSelect].forEach(function (control) {
       function touchedInput() { touched[controlKeys[control.id]] = true; validate(false); }
       control.addEventListener('input', touchedInput);
       control.addEventListener('change', touchedInput);
@@ -184,7 +187,8 @@
         var payload = {
           title: titleInput.value.trim(), gameId: gameSelect.value, format: formatSelect.value,
           maxSlots: Number(slotsSelect.value), startDate: new Date(dateInput.value).toISOString(),
-          prize: prizeInput.value.trim() || 'Грамота', description: descriptionInput.value.trim(), status: statusSelect.value
+          prize: prizeInput.value.trim() || 'Грамота', description: descriptionInput.value.trim(), status: statusSelect.value,
+          invitationTimeoutDays: Number(timeoutSelect.value)
         };
         var savedTournament;
         if (editing) savedTournament = await Data.tournaments.update(tournament.id, payload);
@@ -207,9 +211,15 @@
   }
 
   async function deleteTournament(tournament) {
+    var snapshotTeams = await Data.teams.list({ tournamentId: tournament.id });
+    var snapshotInvitationGroups = await Promise.all(snapshotTeams.map(function (team) {
+      return Data.invitations.list({ teamId: team.id }).catch(function () { return []; });
+    }));
     var snapshot = {
       tournament: JSON.parse(JSON.stringify(tournament)),
       applications: await Data.applications.list({ tournamentId: tournament.id }),
+      teams: snapshotTeams,
+      invitations: Array.prototype.concat.apply([], snapshotInvitationGroups),
       bracket: await Data.brackets.get(tournament.id)
     };
     var accepted = await UI.confirmDialog({
@@ -1094,7 +1104,10 @@
           UI.el('div', {}, [UI.el('strong', { text: account.firstName + ' ' + account.lastName }), UI.el('span', { text: account.grade + ' класс · @' + account.login })])
         ]);
         var tournamentLink = tournament ? UI.link(tournament.title, '#/tournament/' + encodeURIComponent(tournament.id), 'application-tournament-link') : UI.el('span', { text: 'Турнир недоступен' });
-        var team = application.teamName ? UI.el('div', { className: 'application-team' }, [UI.el('strong', { text: application.teamName }), rosterChips(application.roster)]) : null;
+        var team = application.teamName ? UI.el('div', { className: 'application-team' }, [
+          application.teamId ? UI.link(application.teamName, '#/team/' + encodeURIComponent(application.teamId), 'team-profile-link') : UI.el('strong', { text: application.teamName }),
+          rosterChips(application.roster)
+        ]) : null;
         var actions = UI.el('div', { className: 'moderation-actions' });
         if (application.status === 'pending') {
           actions.append(

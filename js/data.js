@@ -15,6 +15,8 @@
     games: 'games',
     tournaments: 'tournaments',
     applications: 'applications',
+    teams: 'teams',
+    invitations: 'invitations',
     brackets: 'brackets',
     session: 'session',
     seedVersion: 'seed_version'
@@ -251,6 +253,8 @@
     if (!preserveExisting || getItem(KEYS.games) === null) writeJSON(KEYS.games, GAME_SEEDS);
     if (!preserveExisting || getItem(KEYS.tournaments) === null) writeJSON(KEYS.tournaments, []);
     if (!preserveExisting || getItem(KEYS.applications) === null) writeJSON(KEYS.applications, []);
+    if (!preserveExisting || getItem(KEYS.teams) === null) writeJSON(KEYS.teams, []);
+    if (!preserveExisting || getItem(KEYS.invitations) === null) writeJSON(KEYS.invitations, []);
     if (!preserveExisting || getItem(KEYS.brackets) === null) writeJSON(KEYS.brackets, {});
     if (preserveExisting) return;
     removeItem(KEYS.session);
@@ -293,7 +297,7 @@
     if (global.App && global.App.supabase && global.App.supabase.enabled) return;
     migrateDemoAccountName();
     var version = getItem(KEYS.seedVersion);
-    var requiredKeys = [KEYS.accounts, KEYS.games, KEYS.tournaments, KEYS.applications, KEYS.brackets];
+    var requiredKeys = [KEYS.accounts, KEYS.games, KEYS.tournaments, KEYS.applications, KEYS.teams, KEYS.invitations, KEYS.brackets];
     var missingData = requiredKeys.some(function (key) { return getItem(key) === null; });
     var hasAnyData = requiredKeys.some(function (key) { return getItem(key) !== null; });
     if (hasAnyData) {
@@ -537,6 +541,28 @@
     if (references.length) throw bracketReferenceError(references[0]);
   }
 
+  function assertAccountTeamDeleteProtection(account) {
+    var login = normalizeLoginValue(account.login);
+    if (records(KEYS.teams).some(function (team) { return normalizeLoginValue(team.captainLogin) === login; })) {
+      throw mutationError('ACCOUNT_HAS_TEAM', 'Нельзя удалить аккаунт: он является капитаном команды');
+    }
+    if (records(KEYS.invitations).some(function (invitation) {
+      return invitation.status === 'accepted' && normalizeLoginValue(invitation.invitedLogin) === login;
+    })) {
+      throw mutationError('ACCOUNT_HAS_TEAM', 'Нельзя удалить аккаунт: он входит в состав команды');
+    }
+    var fullName = normalizeLoginValue((String(account.firstName || account.first_name || '') + ' ' +
+      String(account.lastName || account.last_name || '')).trim());
+    if (records(KEYS.applications).some(function (application) {
+      return normalizeLoginValue(application.accountLogin) !== login && rosterValues(application.roster).some(function (player) {
+        var normalizedPlayer = normalizeLoginValue(player);
+        return normalizedPlayer === login || (fullName && normalizedPlayer === fullName);
+      });
+    })) {
+      throw mutationError('ACCOUNT_HAS_APPLICATIONS', 'Нельзя удалить аккаунт: он указан в составе заявки');
+    }
+  }
+
   function syncBracketIdentity(brackets, previousLogin, account) {
     var oldLogin = normalizeLoginValue(previousLogin);
     var newLogin = normalizeLoginValue(account.login);
@@ -596,12 +622,232 @@
     }
   }
 
+  function rosterValues(value) {
+    var source = Array.isArray(value) ? value : String(value || '').split(',');
+    var result = [];
+    source.forEach(function (item) {
+      var login = String(item === undefined || item === null ? '' : item).trim();
+      if (!login) return;
+      var duplicate = result.some(function (existing) {
+        return existing.toLowerCase() === login.toLowerCase();
+      });
+      if (!duplicate) result.push(login);
+    });
+    return result;
+  }
+
+  function rosterReferencesPlayer(roster, playerLogin) {
+    var player = normalizeLoginValue(playerLogin);
+    var account = findByLogin(player);
+    var fullName = account ? normalizeLoginValue((String(account.firstName || account.first_name || '') + ' ' +
+      String(account.lastName || account.last_name || '')).trim()) : '';
+    return rosterValues(roster).some(function (value) {
+      var normalized = normalizeLoginValue(value);
+      return normalized === player || (fullName && normalized === fullName);
+    });
+  }
+
+  function isTeamFormat(format) {
+    return format === '3v3' || format === '5v5';
+  }
+
+  function isSoloFormat(format) {
+    return format === '1v1' || format === 'solo';
+  }
+
+  function formatLimits(format) {
+    if (format === '3v3') return { min: 2, max: 3 };
+    if (format === '5v5') return { min: 4, max: 5 };
+    return { min: 1, max: 1 };
+  }
+
+  function tournamentRecord(id) {
+    return records(KEYS.tournaments).find(function (item) { return item.id === id; }) || null;
+  }
+
+  function teamRecord(id) {
+    return records(KEYS.teams).find(function (item) { return item.id === id; }) || null;
+  }
+
+  function teamRoster(team, invitationRows) {
+    if (!team) return [];
+    var rows = invitationRows || records(KEYS.invitations);
+    var accepted = rows.filter(function (item) {
+      return item.teamId === team.id && item.status === 'accepted';
+    }).sort(function (a, b) {
+      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    }).map(function (item) { return item.invitedLogin; });
+    return rosterValues([team.captainLogin].concat(accepted));
+  }
+
+  function expireInvitationRecords() {
+    var all = records(KEYS.invitations);
+    var changed = 0;
+    var timestamp = nowISO();
+    all.forEach(function (item) {
+      var expires = new Date(item.expiresAt).getTime();
+      if (item.status === 'pending' && Number.isFinite(expires) && expires <= Date.now()) {
+        item.status = 'expired';
+        item.reason = 'Истёк';
+        item.respondedAt = timestamp;
+        changed += 1;
+      }
+    });
+    if (changed) writeJSON(KEYS.invitations, all);
+    return changed;
+  }
+
+  function assertNoTeamMembership(tournamentId, playerLogin, excludeTeamId) {
+    var player = normalizeLoginValue(playerLogin);
+    var teams = records(KEYS.teams);
+    var teamMap = {};
+    teams.forEach(function (team) { teamMap[team.id] = team; });
+    var duplicateCaptain = teams.some(function (team) {
+      return team.tournamentId === tournamentId && team.id !== excludeTeamId &&
+        normalizeLoginValue(team.captainLogin) === player;
+    });
+    if (duplicateCaptain) throw mutationError('ALREADY_IN_TEAM', 'Игрок уже капитан команды этого турнира');
+    var duplicateInvitation = records(KEYS.invitations).some(function (invitation) {
+      var team = teamMap[invitation.teamId];
+      return team && team.tournamentId === tournamentId && invitation.teamId !== excludeTeamId &&
+        invitation.status === 'accepted' && normalizeLoginValue(invitation.invitedLogin) === player;
+    });
+    if (duplicateInvitation) throw mutationError('ALREADY_IN_TEAM', 'Игрок уже принят в другую команду этого турнира');
+    var duplicateApplication = records(KEYS.applications).some(function (application) {
+      if (application.tournamentId !== tournamentId || application.status !== 'approved') return false;
+      if (application.teamId && application.teamId === excludeTeamId) return false;
+      if (application.teamId && !teamMap[application.teamId]) return false;
+      if (application.teamId && teamMap[application.teamId].tournamentId !== tournamentId) return false;
+      return rosterReferencesPlayer(application.roster, player);
+    });
+    if (duplicateApplication) throw mutationError('ALREADY_IN_TEAM', 'Игрок уже входит в одобренную команду этого турнира');
+  }
+
+  function assertTeamRosterSize(tournament, roster) {
+    var limits = formatLimits(tournament.format);
+    if (roster.length < limits.min || roster.length > limits.max) {
+      throw mutationError('INVALID_ROSTER_SIZE', 'Размер команды должен быть от ' + limits.min + ' до ' + limits.max + ' игроков');
+    }
+  }
+
+  function requireDemoActor() {
+    var login = currentActorLogin();
+    if (!login) throw mutationError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
+    return login;
+  }
+
+  function canAccessTeamInvitations(team, actor, isAdmin) {
+    if (!team) return false;
+    if (isAdmin || normalizeLoginValue(team.captainLogin) === actor) return true;
+    return records(KEYS.invitations).some(function (invitation) {
+      return invitation.teamId === team.id && invitation.status === 'accepted' &&
+        normalizeLoginValue(invitation.invitedLogin) === actor;
+    });
+  }
+
+  function assertTeamApplicationWriteAccess(application, moderation) {
+    var actor = requireDemoActor();
+    var actorAccount = findByLogin(actor);
+    var isAdmin = !!(actorAccount && actorAccount.role === 'admin');
+    if (moderation) {
+      if (!isAdmin) throw mutationError('ADMIN_REQUIRED', 'Доступ только для администраторов');
+      return;
+    }
+    if (!isAdmin) {
+      if (normalizeLoginValue(application.accountLogin) !== actor && normalizeLoginValue(application.captainLogin) !== actor) {
+        throw mutationError('ADMIN_REQUIRED', 'Доступ только для администраторов');
+      }
+      if (application.status !== 'pending') throw mutationError('WITHDRAWAL_NOT_PENDING', 'Редактировать можно только заявку на рассмотрении');
+    }
+  }
+
   async function restoreApplicationRecord(record) {
     await ensureInitialized();
-    if (!record || !record.id) throw new Error('Application id is required');
-    var all = records(KEYS.applications);
-    var index = all.findIndex(function (item) { return item.id === record.id; });
+    if (!record || !record.id || !record.tournamentId || !record.accountLogin) {
+      throw new Error('Application id is required');
+    }
     var restored = clone(record);
+    if (restored.status === undefined || restored.status === null) restored.status = 'pending';
+    restored.roster = rosterValues(restored.roster);
+    restored.captainLogin = restored.captainLogin || restored.accountLogin;
+    if (['pending', 'approved', 'rejected'].indexOf(restored.status) < 0) {
+      throw mutationError('INVALID_APPLICATION', 'Некорректная заявка для восстановления');
+    }
+    var tournament = tournamentRecord(restored.tournamentId);
+    if (!tournament) throw notFound('Tournament');
+    var all = records(KEYS.applications);
+    var index = all.findIndex(function (item) { return item.id === restored.id; });
+    var actor = currentActorLogin();
+    var actorAccount = findByLogin(actor);
+    if (!actor || !actorAccount) throw mutationError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
+    var isAdmin = actorAccount.role === 'admin';
+    if (!isAdmin && normalizeLoginValue(restored.accountLogin) !== actor) {
+      throw mutationError('ADMIN_REQUIRED', 'Доступ только для администраторов');
+    }
+    if (!isAdmin && restored.status !== 'pending') {
+      throw mutationError('USE_MODERATION', 'Статус заявки изменяется через модерацию');
+    }
+    if (!isAdmin && index >= 0) {
+      if (normalizeLoginValue(all[index].accountLogin) !== actor) throw mutationError('ADMIN_REQUIRED', 'Доступ только для администраторов');
+      throw mutationError('APPLICATION_EXISTS', 'Заявка уже существует');
+    }
+    var duplicate = all.some(function (item) {
+      return item.id !== restored.id && item.tournamentId === restored.tournamentId &&
+        normalizeLoginValue(item.accountLogin) === normalizeLoginValue(restored.accountLogin);
+    });
+    if (duplicate) throw mutationError('DUPLICATE_APPLICATION', 'У участника уже есть заявка на этот турнир');
+    if (!isAdmin && index < 0 && isTeamFormat(tournament.format) && !restored.teamId) {
+      throw mutationError('TEAM_REQUIRED', 'Для турнира 3v3/5v5 нужна команда и приглашения');
+    }
+    if (isSoloFormat(tournament.format)) {
+      restored.teamId = null;
+      restored.teamName = null;
+      restored.captainLogin = restored.accountLogin;
+      restored.roster = [restored.accountLogin];
+    }
+    var restoredTeam = null;
+    if (restored.teamId) {
+      restoredTeam = teamRecord(restored.teamId);
+      if (!restoredTeam || restoredTeam.tournamentId !== tournament.id) throw notFound('Team');
+      if (!isAdmin && !isTeamFormat(tournament.format)) {
+        throw mutationError('TEAM_REQUIRED', 'Для этого турнира командная заявка не нужна');
+      }
+    }
+    if (!isAdmin && index < 0 && restoredTeam && isTeamFormat(tournament.format)) {
+      if (normalizeLoginValue(restoredTeam.captainLogin) !== actor ||
+        normalizeLoginValue(restored.accountLogin) !== actor || normalizeLoginValue(restored.captainLogin) !== actor) {
+        throw mutationError('CAPTAIN_REQUIRED', 'Восстановить заявку может только капитан');
+      }
+      if (restoredTeam.status !== 'assembling') throw mutationError('RESTORE_NOT_ALLOWED', 'Команда уже изменила статус');
+      if (restoredTeam.lastWithdrawnApplicationId !== restored.id) {
+        throw mutationError('RESTORE_NOT_ALLOWED', 'Нет отозванной заявки для восстановления');
+      }
+      var expectedRoster = teamRoster(restoredTeam);
+      var actualRoster = rosterValues(restored.roster);
+      var sameRoster = actualRoster.length === expectedRoster.length && expectedRoster.every(function (player) {
+        return actualRoster.some(function (item) { return normalizeLoginValue(item) === normalizeLoginValue(player); });
+      }) && actualRoster.every(function (player) {
+        return expectedRoster.some(function (item) { return normalizeLoginValue(item) === normalizeLoginValue(player); });
+      });
+      if (!sameRoster) throw mutationError('INVALID_ROSTER', 'Состав заявки не совпадает с актуальной командой');
+    }
+    if (restored.status === 'approved') {
+      var approved = all.filter(function (item) {
+        return item.id !== restored.id && item.tournamentId === restored.tournamentId && item.status === 'approved';
+      }).length;
+      if (approved >= Number(tournament.maxSlots)) throw mutationError('SLOT_LIMIT', 'Все слоты заняты');
+    }
+    if (restoredTeam) {
+      var teams = records(KEYS.teams);
+      var teamIndex = teams.findIndex(function (team) { return team.id === restoredTeam.id; });
+      if (teamIndex >= 0) {
+        teams[teamIndex].status = restored.status === 'approved' ? 'approved' :
+          (restored.status === 'rejected' ? 'rejected' : 'submitted');
+        teams[teamIndex].lastWithdrawnApplicationId = null;
+        teams[teamIndex].updatedAt = nowISO();
+        writeJSON(KEYS.teams, teams);
+      }
+    }
     if (index >= 0) all[index] = restored;
     else all.push(restored);
     writeJSON(KEYS.applications, all);
@@ -621,11 +867,30 @@
     else tournaments.push(clone(snapshot.tournament));
     writeJSON(KEYS.tournaments, tournaments);
 
+    var teams = records(KEYS.teams);
+    (snapshot.teams || []).forEach(function (record) {
+      var index = teams.findIndex(function (item) { return item.id === record.id; });
+      if (index >= 0) teams[index] = clone(record);
+      else teams.push(clone(record));
+    });
+    writeJSON(KEYS.teams, teams);
+
+    var invitations = records(KEYS.invitations);
+    (snapshot.invitations || []).forEach(function (record) {
+      var index = invitations.findIndex(function (item) { return item.id === record.id; });
+      if (index >= 0) invitations[index] = clone(record);
+      else invitations.push(clone(record));
+    });
+    writeJSON(KEYS.invitations, invitations);
+
     var applications = records(KEYS.applications);
     (snapshot.applications || []).forEach(function (record) {
-      var index = applications.findIndex(function (item) { return item.id === record.id; });
-      if (index >= 0) applications[index] = clone(record);
-      else applications.push(clone(record));
+      var restored = clone(record);
+      restored.roster = rosterValues(restored.roster);
+      restored.captainLogin = restored.captainLogin || restored.accountLogin;
+      var index = applications.findIndex(function (item) { return item.id === restored.id; });
+      if (index >= 0) applications[index] = restored;
+      else applications.push(restored);
     });
     writeJSON(KEYS.applications, applications);
 
@@ -697,18 +962,69 @@
         });
         var oldLogin = normalizeLoginValue(previous.login);
         var loginChanged = oldLogin !== normalizeLoginValue(next.login);
+        var oldFullName = (String(previous.firstName || '') + ' ' + String(previous.lastName || '')).trim();
+        var nextFullName = (String(next.firstName || '') + ' ' + String(next.lastName || '')).trim();
+        var identityChanged = loginChanged || oldFullName !== nextFullName;
         all[index] = next;
         writeJSON(KEYS.accounts, all);
 
         var applications = records(KEYS.applications);
         var applicationsChanged = false;
         applications.forEach(function (application) {
+          if (!identityChanged) return;
           if (loginChanged && normalizeLoginValue(application.accountLogin) === oldLogin) {
             application.accountLogin = next.login;
             applicationsChanged = true;
           }
+          if (loginChanged && (normalizeLoginValue(application.captainLogin) === oldLogin ||
+            (!application.captainLogin && normalizeLoginValue(application.accountLogin) === normalizeLoginValue(next.login)))) {
+            application.captainLogin = next.login;
+            applicationsChanged = true;
+          }
+          if (application.roster !== undefined && application.roster !== null) {
+            var originalRoster = application.roster;
+            var nextRoster = rosterValues(originalRoster).map(function (player) {
+              if (loginChanged && normalizeLoginValue(player) === oldLogin) return next.login;
+              if (normalizeLoginValue(player) === normalizeLoginValue(oldFullName)) return nextFullName;
+              return player;
+            });
+            if (JSON.stringify(nextRoster) !== JSON.stringify(rosterValues(originalRoster))) {
+              application.roster = Array.isArray(originalRoster) ? nextRoster : nextRoster.join(',');
+              applicationsChanged = true;
+            }
+          }
         });
         if (applicationsChanged) writeJSON(KEYS.applications, applications);
+
+        if (loginChanged) {
+          var teams = records(KEYS.teams);
+          var teamsChanged = false;
+          teams.forEach(function (team) {
+            if (normalizeLoginValue(team.captainLogin) === oldLogin) {
+              team.captainLogin = next.login;
+              teamsChanged = true;
+            }
+            if (Array.isArray(team.roster)) {
+              var nextTeamRoster = team.roster.map(function (player) {
+                return normalizeLoginValue(player) === oldLogin ? next.login : player;
+              });
+              if (JSON.stringify(nextTeamRoster) !== JSON.stringify(team.roster)) {
+                team.roster = nextTeamRoster;
+                teamsChanged = true;
+              }
+            }
+          });
+          if (teamsChanged) writeJSON(KEYS.teams, teams);
+          var invitations = records(KEYS.invitations);
+          var invitationsChanged = false;
+          invitations.forEach(function (invitation) {
+            if (normalizeLoginValue(invitation.invitedLogin) === oldLogin) {
+              invitation.invitedLogin = next.login;
+              invitationsChanged = true;
+            }
+          });
+          if (invitationsChanged) writeJSON(KEYS.invitations, invitations);
+        }
 
         var brackets = readJSON(KEYS.brackets, {});
         var beforeBrackets = JSON.stringify(brackets);
@@ -747,12 +1063,16 @@
         if (authoredTournaments.length) {
           throw mutationError('ACCOUNT_HAS_TOURNAMENTS', 'Нельзя удалить аккаунт: он указан автором турниров. Сначала измените авторство или удалите турниры');
         }
+        assertAccountTeamDeleteProtection(account);
         var next = all.filter(function (item) { return normalizeLoginValue(item.login) !== normalized; });
         writeJSON(KEYS.accounts, next);
         // Account deletion is intentionally cascading. The administrator takes
         // a snapshot before calling this method so Undo can restore both parts.
         writeJSON(KEYS.applications, records(KEYS.applications).filter(function (application) {
           return normalizeLoginValue(application.accountLogin) !== normalized;
+        }));
+        writeJSON(KEYS.invitations, records(KEYS.invitations).filter(function (invitation) {
+          return normalizeLoginValue(invitation.invitedLogin) !== normalized;
         }));
         var session = readJSON(KEYS.session, null);
         if (session && normalizeLoginValue(session.login) === normalized) removeItem(KEYS.session);
@@ -843,6 +1163,13 @@
           throw new Error('Tournament already exists');
         }
         record.createdAt = record.createdAt || nowISO();
+        var timeoutValue = record.invitationTimeoutDays !== undefined && record.invitationTimeoutDays !== null ? record.invitationTimeoutDays :
+          (record.invitation_timeout_days !== undefined && record.invitation_timeout_days !== null ? record.invitation_timeout_days : 7);
+        record.invitationTimeoutDays = Number(timeoutValue);
+        if ([1, 2, 3, 5, 7].indexOf(record.invitationTimeoutDays) < 0) {
+          throw mutationError('INVALID_INVITATION_TIMEOUT', 'Таймаут приглашений должен быть 1, 2, 3, 5 или 7 дней');
+        }
+        delete record.invitation_timeout_days;
         var all = records(KEYS.tournaments);
         all.push(record);
         writeJSON(KEYS.tournaments, all);
@@ -855,7 +1182,23 @@
         if (index < 0) throw notFound('Tournament');
         var changes = clone(patch) || {};
         delete changes.id;
+        if (changes.invitationTimeoutDays !== undefined || changes.invitation_timeout_days !== undefined) {
+          changes.invitationTimeoutDays = Number(changes.invitationTimeoutDays || changes.invitation_timeout_days);
+          if ([1, 2, 3, 5, 7].indexOf(changes.invitationTimeoutDays) < 0) {
+            throw mutationError('INVALID_INVITATION_TIMEOUT', 'Таймаут приглашений должен быть 1, 2, 3, 5 или 7 дней');
+          }
+          delete changes.invitation_timeout_days;
+        }
         all[index] = Object.assign({}, all[index], changes);
+        if (all[index].invitationTimeoutDays === undefined || all[index].invitationTimeoutDays === null) {
+          var existingTimeout = all[index].invitation_timeout_days !== undefined && all[index].invitation_timeout_days !== null ?
+            all[index].invitation_timeout_days : 7;
+          all[index].invitationTimeoutDays = Number(existingTimeout);
+          if ([1, 2, 3, 5, 7].indexOf(all[index].invitationTimeoutDays) < 0) {
+            throw mutationError('INVALID_INVITATION_TIMEOUT', 'Таймаут приглашений должен быть 1, 2, 3, 5 или 7 дней');
+          }
+        }
+        delete all[index].invitation_timeout_days;
         writeJSON(KEYS.tournaments, all);
         return clone(all[index]);
       },
@@ -868,6 +1211,12 @@
         writeJSON(KEYS.applications, records(KEYS.applications).filter(function (application) {
           return application.tournamentId !== id;
         }));
+        var removedTeams = records(KEYS.teams).filter(function (team) { return team.tournamentId === id; });
+        var removedTeamIds = removedTeams.map(function (team) { return team.id; });
+        writeJSON(KEYS.teams, records(KEYS.teams).filter(function (team) { return team.tournamentId !== id; }));
+        writeJSON(KEYS.invitations, records(KEYS.invitations).filter(function (invitation) {
+          return removedTeamIds.indexOf(invitation.teamId) < 0;
+        }));
         var brackets = readJSON(KEYS.brackets, {});
         delete brackets[id];
         writeJSON(KEYS.brackets, brackets);
@@ -875,10 +1224,249 @@
       }
     },
 
+    teams: {
+      async list(filter) {
+        await ensureInitialized();
+        var all = records(KEYS.teams).map(function (team) {
+          var copy = clone(team);
+          copy.roster = teamRoster(team);
+          return copy;
+        });
+        if (typeof filter === 'function') return clone(all.filter(filter));
+        if (!filter) return clone(all);
+        return clone(all.filter(function (team) {
+          return Object.keys(filter).every(function (key) { return team[key] === filter[key]; });
+        }));
+      },
+      async get(id) {
+        await ensureInitialized();
+        var team = teamRecord(id);
+        if (!team) return null;
+        var copy = clone(team);
+        copy.roster = teamRoster(team);
+        return copy;
+      },
+      async create(payload) {
+        await ensureInitialized();
+        if (!payload) throw mutationError('INVALID_TEAM', 'Данные команды обязательны');
+        var actor = requireDemoActor();
+        var captain = normalizeLoginValue(payload.captainLogin || actor);
+        if (captain !== actor) throw mutationError('OWN_APPLICATION_REQUIRED', 'Команду можно создать только от своего аккаунта');
+        var tournament = tournamentRecord(payload.tournamentId);
+        if (!tournament) throw notFound('Tournament');
+        if (!isTeamFormat(tournament.format)) throw mutationError('NOT_TEAM_TOURNAMENT', 'Для этого турнира команда не нужна');
+        if (tournament.status !== 'registration') throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
+        var name = String(payload.name || payload.teamName || '').trim();
+        if (name.length < 2 || name.length > 60) throw mutationError('INVALID_TEAM_NAME', 'Название команды должно быть от 2 до 60 символов');
+        if (records(KEYS.teams).some(function (team) {
+          return team.tournamentId === tournament.id && normalizeLoginValue(team.captainLogin) === captain;
+        })) throw mutationError('CAPTAIN_TEAM_EXISTS', 'Вы уже капитан команды этого турнира');
+        if (records(KEYS.applications).some(function (application) {
+          return application.tournamentId === tournament.id && normalizeLoginValue(application.accountLogin) === captain &&
+            (application.status === 'pending' || application.status === 'approved');
+        })) throw mutationError('DUPLICATE_APPLICATION', 'У вас уже есть активная заявка на этот турнир');
+        assertNoTeamMembership(tournament.id, captain);
+        var team = {
+          id: randomId(), tournamentId: tournament.id, captainLogin: captain, name: name,
+          status: 'assembling', createdAt: nowISO(), updatedAt: nowISO(), roster: [captain], lastWithdrawnApplicationId: null
+        };
+        var all = records(KEYS.teams);
+        all.push(team);
+        writeJSON(KEYS.teams, all);
+        return clone(team);
+      }
+    },
+
+    invitations: {
+      async list(filter) {
+        await ensureInitialized();
+        var actor = requireDemoActor();
+        var actorAccount = findByLogin(actor);
+        var isAdmin = !!(actorAccount && actorAccount.role === 'admin');
+        expireInvitationRecords();
+        var all = records(KEYS.invitations).map(function (invitation) {
+          var copy = clone(invitation);
+          var team = teamRecord(copy.teamId);
+          var tournament = team ? tournamentRecord(team.tournamentId) : null;
+          copy.teamName = team ? team.name : null;
+          copy.tournamentId = team ? team.tournamentId : null;
+          copy.tournamentTitle = tournament ? tournament.title : null;
+          return copy;
+        });
+        var isFunction = typeof filter === 'function';
+        var playerKey = !isFunction && filter && ['playerLogin', 'invitedLogin', 'accountLogin'].find(function (key) {
+          return !!filter[key];
+        });
+        var playerFilter = playerKey ? normalizeLoginValue(filter[playerKey]) : null;
+        var teamFilter = !isFunction && filter && (filter.teamId || filter.team_id);
+        if (playerFilter !== null && !isAdmin && playerFilter !== actor) {
+          throw mutationError('INVITATION_ACCESS_DENIED', 'Можно читать только свои приглашения');
+        }
+        if (teamFilter) {
+          var requestedTeam = teamRecord(teamFilter);
+          if (!requestedTeam) throw notFound('Team');
+          if (!canAccessTeamInvitations(requestedTeam, actor, isAdmin)) {
+            throw mutationError('TEAM_ACCESS_DENIED', 'Доступ к команде запрещён');
+          }
+        }
+        var visible;
+        if (teamFilter) visible = all.filter(function (invitation) { return invitation.teamId === teamFilter; });
+        else if (playerFilter !== null) visible = all.filter(function (invitation) {
+          return normalizeLoginValue(invitation.invitedLogin) === playerFilter;
+        });
+        else if (!isFunction && filter && filter.id !== undefined) visible = all.filter(function (invitation) {
+          return canAccessTeamInvitations(teamRecord(invitation.teamId), actor, isAdmin) ||
+            normalizeLoginValue(invitation.invitedLogin) === actor;
+        });
+        else visible = all.filter(function (invitation) {
+          return normalizeLoginValue(invitation.invitedLogin) === actor;
+        });
+        if (isFunction) return clone(visible.filter(filter));
+        return clone(visible.filter(function (invitation) {
+          return Object.keys(filter || {}).every(function (key) {
+            if (key === 'playerLogin' || key === 'invitedLogin' || key === 'accountLogin') {
+              return normalizeLoginValue(invitation.invitedLogin) === normalizeLoginValue(filter[key]);
+            }
+            if (key === 'team_id') return invitation.teamId === filter[key];
+            return invitation[key] === filter[key];
+          });
+        }));
+      },
+      async get(id) {
+        var rows = await Data.invitations.list({ id: id });
+        return rows.length ? rows[0] : null;
+      },
+      async create(payload) {
+        await ensureInitialized();
+        var captain = requireDemoActor();
+        if (!payload || !payload.teamId) throw mutationError('TEAM_NOT_FOUND', 'Команда не найдена');
+        var team = teamRecord(payload.teamId);
+        if (!team) throw notFound('Team');
+        if (normalizeLoginValue(team.captainLogin) !== captain) throw mutationError('CAPTAIN_REQUIRED', 'Только капитан может приглашать игроков');
+        if (team.status !== 'assembling' && team.status !== 'rejected') throw mutationError('TEAM_NOT_ASSEMBLING', 'Состав команды уже заблокирован');
+        var tournament = tournamentRecord(team.tournamentId);
+        if (!tournament || tournament.status !== 'registration') throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
+        var invited = normalizeLoginValue(payload.invitedLogin || payload.login);
+        if (!findByLogin(invited)) throw mutationError('ACCOUNT_NOT_FOUND', 'Игрок не найден');
+        if (invited === normalizeLoginValue(team.captainLogin)) throw mutationError('CANNOT_INVITE_CAPTAIN', 'Капитан уже входит в команду');
+        assertNoTeamMembership(team.tournamentId, invited, team.id);
+        expireInvitationRecords();
+        var all = records(KEYS.invitations);
+        var existing = all.find(function (item) {
+          return item.teamId === team.id && normalizeLoginValue(item.invitedLogin) === invited;
+        }) || null;
+        if (existing && existing.status === 'accepted') return clone(existing);
+        if (existing && existing.status === 'pending' && new Date(existing.expiresAt).getTime() > Date.now()) {
+          throw mutationError('INVITATION_EXISTS', 'Приглашение уже отправлено');
+        }
+        var accepted = all.filter(function (item) { return item.teamId === team.id && item.status === 'accepted'; }).length;
+        var limits = formatLimits(tournament.format);
+        if (accepted + 1 >= limits.max) throw mutationError('ROSTER_FULL', 'В команде уже максимальное количество игроков');
+        var timeout = Number(tournament.invitationTimeoutDays || 7);
+        if ([1, 2, 3, 5, 7].indexOf(timeout) < 0) timeout = 7;
+        var record = existing || { id: randomId(), teamId: team.id, invitedLogin: invited, createdAt: nowISO() };
+        record.status = 'pending';
+        record.createdAt = nowISO();
+        record.expiresAt = new Date(Date.now() + timeout * 86400000).toISOString();
+        record.reason = null;
+        record.respondedAt = null;
+        if (existing) all[all.indexOf(existing)] = record;
+        else all.push(record);
+        writeJSON(KEYS.invitations, all);
+        return clone(record);
+      },
+      async respond(id, accept) {
+        await ensureInitialized();
+        var actor = requireDemoActor();
+        var accepted = typeof accept === 'object' && accept !== null ? !!accept.accept : !!accept;
+        expireInvitationRecords();
+        var all = records(KEYS.invitations);
+        var invitation = all.find(function (item) { return item.id === id; });
+        if (!invitation) throw mutationError('INVITATION_NOT_FOUND', 'Приглашение не найдено');
+        if (normalizeLoginValue(invitation.invitedLogin) !== actor) throw mutationError('INVITATION_OWNER_REQUIRED', 'Приглашение адресовано другому игроку');
+        if (invitation.status === 'expired' || new Date(invitation.expiresAt).getTime() <= Date.now()) {
+          throw mutationError('INVITATION_EXPIRED', 'Срок приглашения истёк');
+        }
+        if (invitation.status !== 'pending') {
+          if ((accepted && invitation.status === 'accepted') || (!accepted && invitation.status === 'rejected')) return clone(invitation);
+          throw mutationError('INVITATION_NOT_PENDING', 'Приглашение уже обработано');
+        }
+        var team = teamRecord(invitation.teamId);
+        var tournament = team ? tournamentRecord(team.tournamentId) : null;
+        if (!team || !tournament) throw notFound('Team');
+        if (team.status !== 'assembling' && team.status !== 'rejected') throw mutationError('TEAM_NOT_ASSEMBLING', 'Состав команды уже заблокирован');
+        if (tournament.status !== 'registration') throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
+        invitation.respondedAt = nowISO();
+        if (accepted) {
+          assertNoTeamMembership(tournament.id, invitation.invitedLogin, team.id);
+          var count = all.filter(function (item) {
+            return item.teamId === team.id && item.status === 'accepted' && item.id !== id;
+          }).length;
+          if (count + 2 > formatLimits(tournament.format).max) throw mutationError('ROSTER_FULL', 'В команде уже максимальное количество игроков');
+          invitation.status = 'accepted';
+          invitation.reason = null;
+          var rejected = [];
+          all.forEach(function (item) {
+            var otherTeam = teamRecord(item.teamId);
+            if (item.id !== id && item.status === 'pending' && otherTeam && otherTeam.tournamentId === tournament.id &&
+              normalizeLoginValue(item.invitedLogin) === normalizeLoginValue(invitation.invitedLogin)) {
+              item.status = 'rejected';
+              item.reason = 'Вы уже в команде';
+              item.respondedAt = nowISO();
+              rejected.push(clone(item));
+            }
+          });
+          writeJSON(KEYS.invitations, all);
+          var result = clone(invitation);
+          result.rejectedInvitations = rejected;
+          return result;
+        }
+        invitation.status = 'rejected';
+        invitation.reason = 'Отклонено игроком';
+        writeJSON(KEYS.invitations, all);
+        return clone(invitation);
+      },
+      async cancel(id) {
+        await ensureInitialized();
+        var captain = requireDemoActor();
+        expireInvitationRecords();
+        var all = records(KEYS.invitations);
+        var invitation = all.find(function (item) { return item.id === id; });
+        if (!invitation) throw mutationError('INVITATION_NOT_FOUND', 'Приглашение не найдено');
+        var team = teamRecord(invitation.teamId);
+        if (!team || normalizeLoginValue(team.captainLogin) !== captain) throw mutationError('CAPTAIN_REQUIRED', 'Только капитан может отменить приглашение');
+        if ((team.status !== 'assembling' && team.status !== 'rejected') || invitation.status !== 'pending') {
+          throw mutationError('INVITATION_NOT_PENDING', 'Можно отменить только pending-приглашение');
+        }
+        invitation.status = 'rejected';
+        invitation.reason = 'Отменено капитаном';
+        invitation.respondedAt = nowISO();
+        writeJSON(KEYS.invitations, all);
+        return clone(invitation);
+      },
+      async expire() {
+        await ensureInitialized();
+        requireDemoActor();
+        return expireInvitationRecords();
+      },
+      async update(id, patch) {
+        if (patch && (patch.status === 'accepted' || patch.status === 'rejected')) return Data.invitations.respond(id, patch.status === 'accepted');
+        throw mutationError('INVALID_INVITATION_STATUS', 'Статус приглашения изменяется через ответ игрока');
+      },
+      async remove(id) {
+        return Data.invitations.cancel(id);
+      }
+    },
+
     applications: {
       async list(filter) {
         await ensureInitialized();
-        var all = records(KEYS.applications);
+        var all = records(KEYS.applications).map(function (application) {
+          var copy = clone(application);
+          copy.roster = rosterValues(copy.roster);
+          copy.captainLogin = copy.captainLogin || copy.accountLogin;
+          return copy;
+        });
         if (typeof filter === 'function') return clone(all.filter(filter));
         if (!filter) return clone(all);
         return clone(all.filter(function (application) {
@@ -887,25 +1475,117 @@
           });
         }));
       },
-      async create(application) {
+      async submit(application) {
         await ensureInitialized();
-        if (!application || !application.tournamentId || !application.accountLogin) {
-          throw new Error('Tournament and account are required');
+        if (!application) throw new Error('Tournament and account are required');
+        var actor = currentActorLogin();
+        var account = normalizeLoginValue(application.accountLogin || application.account_login || actor);
+        if (!application.tournamentId || !account) throw new Error('Tournament and account are required');
+        if (actor && account !== actor) throw mutationError('OWN_APPLICATION_REQUIRED', 'Заявку можно подать только от своего аккаунта');
+        var tournament = tournamentRecord(application.tournamentId);
+        if (!tournament) throw notFound('Tournament');
+        if (isTeamFormat(tournament.format) && !actor) throw mutationError('NOT_AUTHENTICATED', 'Войдите, чтобы продолжить');
+        if (tournament.status !== 'registration') {
+          throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
         }
-        var record = clone(application);
-        record.id = record.id || randomId();
-        record.status = record.status || 'pending';
-        record.teamName = record.teamName || null;
-        record.roster = record.roster || null;
-        record.createdAt = record.createdAt || nowISO();
-        if (!records(KEYS.tournaments).some(function (tournament) { return tournament.id === record.tournamentId; })) {
-          throw notFound('Tournament');
-        }
+        expireInvitationRecords();
         var all = records(KEYS.applications);
-        assertNoActiveDuplicate(all, record, record.id);
-        all.push(record);
+        var existing = all.find(function (item) {
+          return item.tournamentId === tournament.id && normalizeLoginValue(item.accountLogin) === account;
+        }) || null;
+        var record = clone(application);
+        record.tournamentId = tournament.id;
+        record.accountLogin = account;
+        record.teamId = record.teamId || record.team_id || null;
+        var requestedTeam = null;
+        if (isTeamFormat(tournament.format) && record.teamId) {
+          requestedTeam = teamRecord(record.teamId);
+          if (!requestedTeam || requestedTeam.tournamentId !== tournament.id) throw notFound('Team');
+        }
+        var existingTeam = requestedTeam
+          ? all.find(function (item) { return item.teamId === requestedTeam.id; }) || null
+          : null;
+        if (existing && (existing.status === 'pending' || existing.status === 'approved') && (!existingTeam || existing.id !== existingTeam.id)) {
+          throw mutationError('DUPLICATE_APPLICATION', 'У вас уже есть активная заявка на этот турнир');
+        }
+        if (existingTeam && (existingTeam.status === 'pending' || existingTeam.status === 'approved')) {
+          throw mutationError('DUPLICATE_APPLICATION', 'Заявка этой команды уже активна');
+        }
+        if (existing && existingTeam && existing.id !== existingTeam.id) {
+          throw mutationError('DUPLICATE_APPLICATION', 'У капитана уже есть заявка на этот турнир');
+        }
+        var target = existingTeam || existing;
+        var approvedCount = all.filter(function (item) {
+          return item.tournamentId === tournament.id && item.status === 'approved' &&
+            (!target || item.id !== target.id);
+        }).length;
+        if (approvedCount >= Number(tournament.maxSlots)) throw mutationError('SLOT_LIMIT', 'Все слоты заняты');
+
+        if (isSoloFormat(tournament.format)) {
+          var solo = Object.assign({}, target || {}, record, {
+            id: (target && target.id) || record.id || randomId(), teamId: null, teamName: null,
+            captainLogin: account, roster: [account], status: 'pending', createdAt: nowISO()
+          });
+          if (target) all[all.indexOf(target)] = solo;
+          else all.push(solo);
+          writeJSON(KEYS.applications, all);
+          return clone(solo);
+        }
+
+        if (isTeamFormat(tournament.format) && record.teamId) {
+          var team = requestedTeam;
+          if (normalizeLoginValue(team.captainLogin) !== account) {
+            throw mutationError('CAPTAIN_REQUIRED', 'Только капитан может подать заявку команды');
+          }
+          if (team.status !== 'assembling' && team.status !== 'rejected') {
+            throw mutationError('TEAM_NOT_ASSEMBLING', 'Команда уже отправила заявку');
+          }
+          if (tournament.status !== 'registration') throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
+          var invitations = records(KEYS.invitations).filter(function (item) {
+            return item.teamId === team.id && item.status === 'accepted';
+          });
+          var roster = teamRoster(team, invitations);
+          assertTeamRosterSize(tournament, roster);
+          roster.forEach(function (login) { assertNoTeamMembership(tournament.id, login, team.id); });
+          var teamApplication = Object.assign({}, target || {}, record, {
+            id: (target && target.id) || record.id || randomId(), tournamentId: tournament.id,
+            accountLogin: team.captainLogin, teamId: team.id, teamName: team.name,
+            captainLogin: team.captainLogin, roster: roster, status: 'pending', createdAt: nowISO()
+          });
+          if (target) all[all.indexOf(target)] = teamApplication;
+          else all.push(teamApplication);
+          var teams = records(KEYS.teams);
+          var teamIndex = teams.findIndex(function (item) { return item.id === team.id; });
+          teams[teamIndex].status = 'submitted';
+          teams[teamIndex].lastWithdrawnApplicationId = null;
+          teams[teamIndex].updatedAt = nowISO();
+          writeJSON(KEYS.teams, teams);
+          writeJSON(KEYS.applications, all);
+          return clone(teamApplication);
+        }
+
+        if (isTeamFormat(tournament.format)) {
+          throw mutationError('TEAM_REQUIRED', 'Для турнира 3v3/5v5 нужна команда и приглашения');
+        }
+        // Legacy non-team records remain readable and editable.
+        var legacyRoster = rosterValues(record.roster);
+        var legacyName = String(record.teamName || '').trim();
+        if (legacyName.length < 2 || legacyName.length > 24 || !legacyRoster.length) {
+          throw mutationError('INVALID_TEAM', 'Укажите название команды и состав');
+        }
+        if (tournament.status !== 'registration') throw mutationError('REGISTRATION_CLOSED', 'Регистрация на этот турнир закрыта');
+        var legacy = Object.assign({}, target || {}, record, {
+          id: (target && target.id) || record.id || randomId(), teamId: null,
+          teamName: legacyName, captainLogin: account, roster: legacyRoster,
+          status: 'pending', createdAt: nowISO()
+        });
+        if (target) all[all.indexOf(target)] = legacy;
+        else all.push(legacy);
         writeJSON(KEYS.applications, all);
-        return clone(record);
+        return clone(legacy);
+      },
+      async create(application) {
+        return Data.applications.submit(application);
       },
       async update(id, patch) {
         await ensureInitialized();
@@ -914,7 +1594,53 @@
         if (index < 0) throw notFound('Application');
         var changes = clone(patch) || {};
         delete changes.id;
-        var updated = Object.assign({}, all[index], changes);
+        var previous = all[index];
+        var updated = Object.assign({}, previous, changes);
+        var tournament = tournamentRecord(updated.tournamentId);
+        if (changes.status !== undefined) {
+          if (['pending', 'approved', 'rejected'].indexOf(changes.status) < 0) {
+            throw mutationError('INVALID_APPLICATION_STATUS', 'Некорректный статус заявки');
+          }
+          if (updated.teamId) {
+            var team = teamRecord(updated.teamId);
+            if (!team || !tournament || team.tournamentId !== tournament.id || !isTeamFormat(tournament.format)) {
+              throw notFound('Team');
+            }
+            assertTeamApplicationWriteAccess(previous, true);
+            assertTeamRosterSize(tournament, rosterValues(updated.roster));
+            if (changes.status === 'approved') {
+              rosterValues(updated.roster).forEach(function (login) { assertNoTeamMembership(tournament.id, login, team.id); });
+              var approved = all.filter(function (item) {
+                return item.tournamentId === tournament.id && item.status === 'approved' && item.id !== id;
+              }).length;
+              if (approved >= Number(tournament.maxSlots)) throw mutationError('SLOT_LIMIT', 'Все слоты заняты');
+            }
+            var teams = records(KEYS.teams);
+            var teamIndex = teams.findIndex(function (item) { return item.id === team.id; });
+            teams[teamIndex].status = changes.status === 'approved' ? 'approved' :
+              (changes.status === 'rejected' ? 'rejected' : 'submitted');
+            teams[teamIndex].lastWithdrawnApplicationId = null;
+            teams[teamIndex].updatedAt = nowISO();
+            writeJSON(KEYS.teams, teams);
+          }
+        } else if (updated.teamId) {
+          var notedTeam = teamRecord(updated.teamId);
+          if (!notedTeam || !tournament || notedTeam.tournamentId !== tournament.id || !isTeamFormat(tournament.format)) {
+            throw notFound('Team');
+          }
+          assertTeamApplicationWriteAccess(previous, false);
+          var allowed = Object.keys(changes).every(function (key) { return key === 'rosterNote' || key === 'roster_note'; });
+          if (!allowed) throw mutationError('TEAM_APPLICATION_IMMUTABLE', 'Состав командной заявки меняется через команду');
+        }
+        if (tournament && isSoloFormat(tournament.format)) {
+          updated.teamId = null;
+          updated.teamName = null;
+          updated.captainLogin = updated.accountLogin;
+          updated.roster = [updated.accountLogin];
+        } else {
+          updated.roster = rosterValues(updated.roster);
+          updated.captainLogin = updated.captainLogin || updated.accountLogin;
+        }
         assertNoActiveDuplicate(all, updated, id);
         all[index] = updated;
         writeJSON(KEYS.applications, all);
@@ -923,9 +1649,29 @@
       async remove(id) {
         await ensureInitialized();
         var all = records(KEYS.applications);
-        var next = all.filter(function (application) { return application.id !== id; });
-        if (next.length === all.length) return false;
-        writeJSON(KEYS.applications, next);
+        var application = all.find(function (item) { return item.id === id; });
+        if (!application) return false;
+        if (application.teamId) {
+          var actor = requireDemoActor();
+          var team = teamRecord(application.teamId);
+          if (!team || team.tournamentId !== application.tournamentId || normalizeLoginValue(team.captainLogin) !== actor) {
+            throw mutationError('CAPTAIN_REQUIRED', 'Отозвать заявку может только капитан');
+          }
+          if (application.status !== 'pending') throw mutationError('WITHDRAWAL_NOT_PENDING', 'Можно отозвать только заявку на рассмотрении');
+          var teams = records(KEYS.teams);
+          var teamIndex = teams.findIndex(function (item) { return item.id === team.id; });
+          teams[teamIndex].status = 'assembling';
+          teams[teamIndex].lastWithdrawnApplicationId = application.id;
+          teams[teamIndex].updatedAt = nowISO();
+          writeJSON(KEYS.teams, teams);
+        } else {
+          var current = currentActorLogin();
+          if (current && normalizeLoginValue(application.accountLogin) !== current) {
+            throw mutationError('OWN_WITHDRAWAL_ONLY', 'Отозвать можно только собственную заявку');
+          }
+          if (application.status !== 'pending') throw mutationError('WITHDRAWAL_NOT_PENDING', 'Можно отозвать только заявку на рассмотрении');
+        }
+        writeJSON(KEYS.applications, all.filter(function (item) { return item.id !== id; }));
         return true;
       }
     },
@@ -1041,6 +1787,9 @@
           account: clone(account),
           applications: clone(records(KEYS.applications).filter(function (application) {
             return normalizeLoginValue(application.accountLogin) === normalizeLoginValue(login);
+          })),
+          invitations: clone(records(KEYS.invitations).filter(function (invitation) {
+            return normalizeLoginValue(invitation.invitedLogin) === normalizeLoginValue(login);
           }))
         };
       },
@@ -1066,6 +1815,14 @@
           else applications.push(clone(record));
         });
         writeJSON(KEYS.applications, applications);
+        var invitations = records(KEYS.invitations);
+        (snapshot.invitations || []).forEach(function (record) {
+          if (!record || !record.id) return;
+          var index = invitations.findIndex(function (item) { return item.id === record.id; });
+          if (index >= 0) invitations[index] = clone(record);
+          else invitations.push(clone(record));
+        });
+        writeJSON(KEYS.invitations, invitations);
         return clone(account);
       },
       async restoreGame(game) {
@@ -1088,7 +1845,12 @@
       },
       validateAccountFields: validateAccountFields,
       validateGameFields: validateGameFields,
-      normalizeLogin: normalizeLoginValue
+      normalizeLogin: normalizeLoginValue,
+      rosterValues: rosterValues,
+      isTeamFormat: isTeamFormat,
+      isSoloFormat: isSoloFormat,
+      teamRoster: teamRoster,
+      expireInvitations: expireInvitationRecords
     }
   };
 

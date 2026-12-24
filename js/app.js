@@ -32,6 +32,11 @@
       try { id = decodeURIComponent(parts[1]); } catch (error) { id = parts[1]; }
       return { name: 'tournament', path: path, params: { id: id } };
     }
+    if (parts.length === 2 && parts[0] === 'team') {
+      var teamId = '';
+      try { teamId = decodeURIComponent(parts[1]); } catch (error) { teamId = parts[1]; }
+      return { name: 'team', path: path, params: { id: teamId } };
+    }
     if (parts.length === 1 && parts[0] === 'profile') return { name: 'profile', path: path, params: {} };
     if (parts.length === 1 && parts[0] === 'admin') return { name: 'admin', path: path, params: {} };
     return { name: 'unknown', path: path, params: {} };
@@ -46,7 +51,7 @@
     UI.clear(container);
     var route = App.state.route || { name: 'home' };
     var user = App.state.user;
-    var tournamentActive = route.name === 'tournaments' || route.name === 'tournament';
+    var tournamentActive = route.name === 'tournaments' || route.name === 'tournament' || route.name === 'team';
     container.appendChild(navLink('#/', 'Главная', route.name === 'home', mobile));
     container.appendChild(navLink('#/tournaments', 'Турниры', tournamentActive, mobile));
     if (user && user.role === 'admin') container.appendChild(navLink('#/admin', 'Админка', route.name === 'admin', mobile));
@@ -254,13 +259,16 @@
   }
 
   function applicationError(tournament, user, applications) {
+    var login = String(user.login || '').toLowerCase();
     var mine = applications.find(function (application) {
-      return application.accountLogin === user.login && (application.status === 'pending' || application.status === 'approved');
+      var applicationLogin = String(application.accountLogin || application.captainLogin || '').toLowerCase();
+      return applicationLogin === login && (application.status === 'pending' || application.status === 'approved');
     });
     if (mine) return 'У вас уже есть активная заявка на этот турнир';
     if (tournament.status === 'soon') return 'Регистрация скоро откроется';
-    if (tournament.status === 'live') return 'Регистрация на этот турнир закрыта';
     if (tournament.status === 'finished') return 'Турнир завершён';
+    if (tournament.status === 'live' ||
+      (tournament.status && tournament.status !== 'registration')) return 'Регистрация на этот турнир закрыта';
     var approved = applications.filter(function (application) { return application.status === 'approved'; }).length;
     if (approved >= Number(tournament.maxSlots)) return 'Все слоты заняты';
     return '';
@@ -271,16 +279,27 @@
     if (!user) { requestApplication(tournamentId); return; }
     var tournament = await Data.tournaments.get(tournamentId);
     if (!tournament) { UI.toast('Турнир не найден', 'error'); return; }
-    var applications = await Data.applications.list({ tournamentId: tournamentId });
+    var results = await Promise.all([
+      Data.applications.list({ tournamentId: tournamentId }),
+      Data.teams.list({ tournamentId: tournamentId }),
+      Data.invitations.list({ playerLogin: user.login })
+    ]);
+    var applications = results[0], teams = results[1], invitations = results[2];
+    var membership = App.teamUtils.findMembership(teams, invitations, user, tournamentId);
+    if (membership) { App.navigate('#/team/' + encodeURIComponent(membership.team.id)); return; }
     var blocked = applicationError(tournament, user, applications);
     if (blocked) { UI.toast(blocked, blocked === 'Все слоты заняты' ? 'error' : 'info'); return; }
+    if (App.teamUtils.isTeamFormat(tournament.format)) {
+      await App.openTeamApplication(tournament);
+      return;
+    }
     var form = UI.el('form', { className: 'application-form', attrs: { novalidate: 'novalidate' } });
     var errorElement = UI.el('p', { className: 'form-error', attrs: { role: 'alert' }, props: { hidden: true } });
     var teamInput = null;
     var rosterInput = null;
     var teamError = null;
     var rosterError = null;
-    if (tournament.format === '1v1') {
+    if (App.teamUtils.isSoloFormat(tournament.format)) {
       form.appendChild(UI.el('p', { className: 'application-identity', text: 'Вы участвуете как ' + user.firstName + ' ' + user.lastName + ', ' + user.grade + ' класс' }));
     } else {
       teamInput = UI.el('input', { attrs: { id: 'application-team-name', name: 'teamName', type: 'text', required: 'required', maxlength: '24' } });
@@ -309,7 +328,7 @@
       rosterInput.addEventListener('input', function () { validate(false); });
       form._validateApplication = function () { return validate(true); };
     }
-    var submit = UI.button(tournament.format === '1v1' ? 'Подать заявку' : 'Отправить заявку', 'btn btn-primary btn-large', null, { type: 'submit' });
+    var submit = UI.button(App.teamUtils.isSoloFormat(tournament.format) ? 'Подать заявку' : 'Отправить заявку', 'btn btn-primary btn-large', null, { type: 'submit' });
     form.append(errorElement, submit);
     var modal = UI.openModal({ title: 'Заявка на ' + tournament.title, content: form, className: 'application-modal' });
     form.addEventListener('submit', async function (event) {
@@ -367,7 +386,10 @@
       var tournament = await Data.tournaments.get(application.tournamentId);
       if (!tournament) { UI.toast('Турнир не найден', 'error'); return false; }
       var approved = await Data._internal.countApproved(application.tournamentId);
-      if (approved >= Number(tournament.maxSlots)) { UI.toast('Все слоты заняты', 'error'); return false; }
+      if (application.status !== 'approved' && approved >= Number(tournament.maxSlots)) {
+        UI.toast('Все слоты заняты', 'error');
+        return false;
+      }
       await Data.applications.update(application.id, { status: 'approved' });
       UI.toast('Заявка одобрена', 'success');
     } else if (status === 'rejected') {
@@ -479,7 +501,7 @@
     realtimeStarted = true;
     // accounts is deliberately not published: its RLS policy and public view
     // are hash-free, but realtime events must not expose account rows.
-    ['games', 'tournaments', 'applications', 'brackets'].forEach(function (table) {
+    ['games', 'tournaments', 'applications', 'teams', 'invitations', 'brackets'].forEach(function (table) {
       Data.subscribe(table, scheduleRealtimeRender);
     });
   }
@@ -499,6 +521,8 @@
   App.renderRoute = async function () {
     var sequence = ++routeSequence;
     if (typeof App.stopBracketView === 'function') App.stopBracketView();
+    if (typeof App.stopTeamView === 'function') App.stopTeamView();
+    if (typeof App.stopProfileView === 'function') App.stopProfileView();
     if (typeof App.stopChampionConfetti === 'function') App.stopChampionConfetti();
     if (typeof App.stopHeroBackground === 'function') App.stopHeroBackground();
     closeMobile();
@@ -588,7 +612,7 @@
   }
 
   function makeBracketSlot(application, account, format) {
-    if (format === '1v1') {
+    if (format === '1v1' || format === 'solo') {
       var fullName = account ? (String(account.firstName || '') + ' ' + String(account.lastName || '')).trim() : '';
       return {
         login: application.accountLogin,
