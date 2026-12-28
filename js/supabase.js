@@ -344,14 +344,17 @@
       // sa_register receives the plain password and performs the SHA-256 hash
       // in SQL. Auth.login subsequently hashes the same plain password for
       // sa_verify_login, so registration and the automatic sign-in agree.
-      var result = await rpc('sa_register', {
+      // Build the public RPC payload once. Each SQL parameter is assigned
+      // exactly once; do not add p_login or p_password_plain again below.
+      var registerPayload = {
         p_login: loginValue,
         p_password_plain: passwordValue,
         p_first_name: firstNameValue,
         p_last_name: lastNameValue,
         p_grade: gradeValue,
         p_admin_code: adminCodeValue || null
-      }, false);
+      };
+      var result = await rpc('sa_register', registerPayload, false);
       return mapAccount(result);
     }
 
