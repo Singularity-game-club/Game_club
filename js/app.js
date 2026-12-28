@@ -110,7 +110,7 @@
       mobileAuth.append(
         UI.el('button', { className: 'btn btn-primary mobile-login-button', attrs: { type: 'button', 'data-action': 'login' } }, ['Войти ', UI.icon('arrow')]),
         UI.link('Создать аккаунт', '#/register', 'btn btn-ghost'),
-        UI.el('p', { className: 'mobile-auth-hint', text: 'Регистрация по школьному списку учеников' })
+        UI.el('p', { className: 'mobile-auth-hint', text: 'Введите свои данные и создайте аккаунт' })
       );
     }
   }
@@ -510,7 +510,7 @@
     realtimeStarted = true;
     // accounts is deliberately not published: its RLS policy and public view
     // are hash-free, but realtime events must not expose account rows.
-    ['games', 'tournaments', 'applications', 'teams', 'invitations', 'brackets', 'students'].forEach(function (table) {
+    ['games', 'tournaments', 'applications', 'teams', 'invitations', 'brackets'].forEach(function (table) {
       Data.subscribe(table, scheduleRealtimeRender);
     });
   }

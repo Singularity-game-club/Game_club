@@ -48,11 +48,14 @@
     async register(payload) {
       payload = payload || {};
       var account = await Data.register({
+        firstName: payload.firstName !== undefined ? payload.firstName : payload.first_name,
+        lastName: payload.lastName !== undefined ? payload.lastName : payload.last_name,
+        grade: payload.grade,
         login: payload.login,
         password: payload.password,
         confirmation: payload.confirmation,
-        acknowledged: payload.acknowledged,
-        studentId: payload.studentId
+        adminCode: payload.adminCode !== undefined ? payload.adminCode : payload.admin_code,
+        acknowledged: payload.acknowledged !== undefined ? payload.acknowledged : payload.acknowledge
       });
       // Registration and login are separate operations: the database has already
       // created the account, and the normal login path establishes the session.

@@ -8,7 +8,8 @@ alter table public.accounts
   add column if not exists tournaments_participated integer not null default 0;
 
 -- Keep the same public shape as 003 so re-running the migration chain is safe.
-create or replace view public.public_accounts as
+drop view if exists public.public_accounts;
+create view public.public_accounts as
   select login, first_name, last_name, grade, role, created_at, student_id,
     points, tournaments_participated
   from public.accounts

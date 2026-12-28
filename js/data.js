@@ -9,10 +9,9 @@
 
   var App = global.App = global.App || {};
   var PREFIX = 'sa_';
-  var SEED_VERSION = '3';
+  var SEED_VERSION = '4';
   var KEYS = {
     accounts: 'accounts',
-    students: 'students',
     games: 'games',
     tournaments: 'tournaments',
     applications: 'applications',
@@ -247,24 +246,8 @@
     { id: 'g-cs2', name: 'Counter-Strike 2', emoji: '🎯', color: '#FF7A1A', formats: ['1v1', '5v5'] }
   ];
 
-  // Students are a public directory, not pre-created credentials. Accounts
-  // are created only by sa_register/Data.register after a student chooses a
-  // login and password. The three admin identities inherit their student role.
-  var STUDENT_SEEDS = [
-    { id: 's-antonov', firstName: 'Святослав', lastName: 'Антонов', grade: 9, defaultRole: 'player' },
-    { id: 's-arsentyev', firstName: 'Влад', lastName: 'Арсентьев', grade: 9, defaultRole: 'player' },
-    { id: 's-dolgova', firstName: 'Варя', lastName: 'Долгова', grade: 9, defaultRole: 'player' },
-    { id: 's-govorova', firstName: 'Мария', lastName: 'Говорова', grade: 9, defaultRole: 'player' },
-    { id: 's-ilin', firstName: 'Максим', lastName: 'Ильин', grade: 9, defaultRole: 'admin' },
-    { id: 's-kudryashov', firstName: 'Антон', lastName: 'Кудряшов', grade: 9, defaultRole: 'player' },
-    { id: 's-lvova', firstName: 'София', lastName: 'Львова', grade: 9, defaultRole: 'player' },
-    { id: 's-mikhaylova', firstName: 'Арина', lastName: 'Михайлова', grade: 9, defaultRole: 'player' },
-    { id: 's-nikolaev', firstName: 'Егор', lastName: 'Николаев', grade: 9, defaultRole: 'player' },
-    { id: 's-pantilov', firstName: 'Иван', lastName: 'Пантилов', grade: 9, defaultRole: 'player' },
-    { id: 's-piterkin', firstName: 'Иван', lastName: 'Питеркин', grade: 9, defaultRole: 'admin' },
-    { id: 's-terentev', firstName: 'Лев', lastName: 'Терентьев', grade: 9, defaultRole: 'player' },
-    { id: 's-tikhonov', firstName: 'Роман', lastName: 'Тихонов', grade: 9, defaultRole: 'admin' }
-  ];
+  // Accounts are created only by the self-registration flow. There is no
+  // student directory or fixed account seed in stage 9 v2.
 
   // Used only to retire credentials from installations created by stages 1–8.
   // They are not seeds and are never written to a new demo database.
@@ -275,13 +258,13 @@
   ];
 
   async function seedAll(preserveExisting) {
-    // There are deliberately no account seeds. A student directory is seeded
-    // instead; credentials are created only through the registration flow.
-    // An explicit reset is different from an upgrade: do not reattach retired
-    // rows while persisting the intentionally empty account collection.
+    // There are deliberately no account or student seeds. Credentials are
+    // created only through self-registration. An explicit reset is different
+    // from an upgrade: do not reattach retired rows while persisting an empty
+    // account collection.
+    removeItem('students');
     if (!preserveExisting) removeItem(KEYS.accounts);
     if (!preserveExisting || getItem(KEYS.accounts) === null) writeJSON(KEYS.accounts, []);
-    if (!preserveExisting || getItem(KEYS.students) === null) writeJSON(KEYS.students, STUDENT_SEEDS);
     if (!preserveExisting || getItem(KEYS.games) === null) writeJSON(KEYS.games, GAME_SEEDS);
     if (!preserveExisting || getItem(KEYS.tournaments) === null) writeJSON(KEYS.tournaments, []);
     if (!preserveExisting || getItem(KEYS.applications) === null) writeJSON(KEYS.applications, []);
@@ -306,9 +289,22 @@
       if (!Array.isArray(accounts)) return false;
       var changed = false;
       accounts.forEach(function (account) {
-        var linked = account && (account.studentId || account.student_id);
-        if (account && !linked && LEGACY_ACCOUNT_LOGINS.indexOf(normalizeLoginValue(account.login)) >= 0 && !isRetiredAccount(account)) {
+        if (!account) return;
+        var linked = account.studentId || account.student_id;
+        if (!linked && LEGACY_ACCOUNT_LOGINS.indexOf(normalizeLoginValue(account.login)) >= 0 && !isRetiredAccount(account)) {
           account.retired = true;
+          changed = true;
+        }
+        // The directory link and its uniqueness semantics are gone. Keep the
+        // account/history row, but remove the obsolete link from local data.
+        if (Object.prototype.hasOwnProperty.call(account, 'studentId') ||
+          Object.prototype.hasOwnProperty.call(account, 'student_id')) {
+          delete account.studentId;
+          delete account.student_id;
+          changed = true;
+        }
+        if (typeof account.adminCodeUsed !== 'boolean') {
+          account.adminCodeUsed = false;
           changed = true;
         }
       });
@@ -332,8 +328,11 @@
     // A targeted migration must never look like a reason to reseed and erase
     // tournaments created by the user.
     if (global.App && global.App.supabase && global.App.supabase.enabled) return;
+    // Remove the retired directory from older local installations without
+    // touching accounts or historical tournament/application/bracket data.
+    removeItem('students');
     var version = getItem(KEYS.seedVersion);
-    var requiredKeys = [KEYS.accounts, KEYS.students, KEYS.games, KEYS.tournaments, KEYS.applications, KEYS.teams, KEYS.invitations, KEYS.brackets];
+    var requiredKeys = [KEYS.accounts, KEYS.games, KEYS.tournaments, KEYS.applications, KEYS.teams, KEYS.invitations, KEYS.brackets];
     var missingData = requiredKeys.some(function (key) { return getItem(key) === null; });
     var hasAnyData = requiredKeys.some(function (key) { return getItem(key) !== null; });
     if (hasAnyData) {
@@ -1200,45 +1199,6 @@
     return clone(snapshot.tournament);
   }
 
-  function normalizeStudent(record) {
-    if (!record || typeof record !== 'object' || Array.isArray(record)) {
-      throw mutationError('INVALID_STUDENT', 'Некорректная запись ученика');
-    }
-    var firstName = String(record.firstName !== undefined ? record.firstName : record.first_name || '').trim();
-    var lastName = String(record.lastName !== undefined ? record.lastName : record.last_name || '').trim();
-    var grade = Number(record.grade);
-    var defaultRole = record.defaultRole || record.default_role || 'player';
-    if (!firstName || !lastName || firstName.length > 60 || lastName.length > 60) {
-      throw mutationError('INVALID_NAME', 'Имя и фамилия обязательны и не должны превышать 60 символов');
-    }
-    if (!Number.isInteger(grade) || grade < 1 || grade > 11) {
-      throw mutationError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
-    }
-    if (defaultRole !== 'player' && defaultRole !== 'admin') {
-      throw mutationError('INVALID_ROLE', 'Роль должна быть игрок или администратор');
-    }
-    return {
-      id: String(record.id || '').trim() || 's-' + randomId(),
-      firstName: firstName,
-      lastName: lastName,
-      grade: grade,
-      defaultRole: defaultRole
-    };
-  }
-
-  function studentListWithAccounts() {
-    var accounts = accountRecords();
-    return records(KEYS.students).map(function (student) {
-      var normalized = normalizeStudent(student);
-      var account = accounts.find(function (item) {
-        return item && item.studentId && normalizeLoginValue(item.studentId) === normalizeLoginValue(normalized.id);
-      });
-      normalized.registered = !!account;
-      normalized.accountLogin = account ? account.login : null;
-      return normalized;
-    });
-  }
-
   function assertDemoAdmin() {
     var login = currentActorLogin();
     var account = findByLogin(login);
@@ -1247,53 +1207,39 @@
     }
   }
 
-  function studentIndexById(all, id) {
-    var normalized = String(id || '').trim();
-    return all.findIndex(function (student) { return student && String(student.id || '').trim() === normalized; });
-  }
-
-  function assertStudentUnique(all, student, excludeIndex) {
-    var duplicate = all.some(function (item, index) {
-      if (!item || index === excludeIndex) return false;
-      var sameId = String(item.id || '').trim() === student.id;
-      var sameIdentity = String(item.firstName || item.first_name || '').trim().toLowerCase() === student.firstName.toLowerCase() &&
-        String(item.lastName || item.last_name || '').trim().toLowerCase() === student.lastName.toLowerCase() &&
-        Number(item.grade) === student.grade;
-      return sameId || sameIdentity;
-    });
-    if (duplicate) throw mutationError('STUDENT_EXISTS', 'Ученик с таким ID, ФИО и классом уже существует');
-  }
-
-  function linkedAccountForStudent(studentId) {
-    var normalized = normalizeLoginValue(studentId);
-    return accountRecords().find(function (account) {
-      return account && account.studentId && normalizeLoginValue(account.studentId) === normalized;
-    }) || null;
-  }
-
   async function registerDemo(payload) {
     await ensureInitialized();
     payload = payload || {};
+    var firstNameValue = payload.firstName !== undefined ? payload.firstName : payload.first_name;
+    var lastNameValue = payload.lastName !== undefined ? payload.lastName : payload.last_name;
+    var firstName = String(firstNameValue == null ? '' : firstNameValue).trim();
+    var lastName = String(lastNameValue == null ? '' : lastNameValue).trim();
     var login = String(payload.login || '').trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(login)) {
-      throw mutationError('INVALID_LOGIN', 'Логин: 3–32 символа; латиница, цифры, точка, дефис или underscore');
+      throw mutationError('INVALID_LOGIN', 'Неверный формат логина: 3–32 символа; латиница, цифры, точка, дефис или underscore');
     }
+    if (!firstName || !lastName || firstName.length > 60 || lastName.length > 60) {
+      throw mutationError('INVALID_NAME', 'Имя и фамилия обязательны и не должны превышать 60 символов');
+    }
+    if (typeof payload.grade === 'boolean' || payload.grade === null || payload.grade === '' ||
+      !Number.isInteger(Number(payload.grade)) || Number(payload.grade) < 1 || Number(payload.grade) > 11) {
+      throw mutationError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
+    }
+    var grade = Number(payload.grade);
     var password = String(payload.password || '');
     if (password.length < 6) throw mutationError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
     if (payload.confirmation !== undefined && password !== String(payload.confirmation || '')) {
       throw mutationError('PASSWORD_MISMATCH', 'Пароли не совпадают');
     }
     if (payload.acknowledged !== true && payload.acknowledge !== true) {
-      throw mutationError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что регистрация необратима');
+      throw mutationError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что логин нельзя изменить и для сброса пароля нужно обратиться к администратору');
     }
-    var studentId = String(payload.studentId || payload.student_id || '').trim();
-    var student = records(KEYS.students).find(function (item) { return item.id === studentId; });
-    if (!student) throw mutationError('STUDENT_NOT_FOUND', 'Неверный ученик');
-    student = normalizeStudent(student);
+    var adminCodeValue = payload.adminCode !== undefined ? payload.adminCode : payload.admin_code;
+    var adminCode = String(adminCodeValue == null ? '' : adminCodeValue).trim();
+    var adminCodeUsed = adminCode === 'SA-2026-ARENA-KEY';
     var all = records(KEYS.accounts);
-    if (all.some(function (account) {
-      return account && account.studentId && normalizeLoginValue(account.studentId) === normalizeLoginValue(student.id);
-    })) throw mutationError('STUDENT_ALREADY_REGISTERED', 'Ученик уже зарегистрирован');
+    // Login is the only unique identity, including retired historical rows.
+    // Names and class are intentionally not checked for duplicates.
     if (all.some(function (account) {
       return account && normalizeLoginValue(account.login) === login;
     })) throw mutationError('LOGIN_TAKEN', 'Логин занят');
@@ -1301,11 +1247,11 @@
     var account = {
       login: login,
       passwordHash: passwordHash,
-      firstName: student.firstName,
-      lastName: student.lastName,
-      grade: student.grade,
-      role: student.defaultRole,
-      studentId: student.id,
+      firstName: firstName,
+      lastName: lastName,
+      grade: grade,
+      role: adminCodeUsed ? 'admin' : 'player',
+      adminCodeUsed: adminCodeUsed,
       createdAt: nowISO()
     };
     all.push(account);
@@ -1316,105 +1262,6 @@
   }
 
   var Data = {
-    students: {
-      async list(filter) {
-        await ensureInitialized();
-        var all = studentListWithAccounts();
-        if (typeof filter === 'function') return all.filter(filter);
-        if (!filter || typeof filter !== 'object') return clone(all);
-        return clone(all.filter(function (student) {
-          return Object.keys(filter).every(function (key) {
-            if (key === 'registered') return student.registered === !!filter[key];
-            if (key === 'grade') return Number(student.grade) === Number(filter[key]);
-            return student[key] === filter[key];
-          });
-        }));
-      },
-      async get(id) {
-        await ensureInitialized();
-        var normalized = String(id || '').trim();
-        var student = studentListWithAccounts().find(function (item) { return String(item.id) === normalized; });
-        return student ? clone(student) : null;
-      },
-      async available(grade) {
-        await ensureInitialized();
-        var numericGrade = Number(grade);
-        if (!Number.isInteger(numericGrade) || numericGrade < 1 || numericGrade > 11) {
-          throw mutationError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
-        }
-        return clone(studentListWithAccounts().filter(function (student) {
-          return student.grade === numericGrade && !student.registered;
-        }));
-      },
-      async create(record) {
-        await ensureInitialized();
-        assertDemoAdmin();
-        var student = normalizeStudent(record);
-        var all = records(KEYS.students);
-        assertStudentUnique(all, student, -1);
-        all.push(student);
-        writeJSON(KEYS.students, all);
-        return clone(student);
-      },
-      async update(id, patch) {
-        await ensureInitialized();
-        assertDemoAdmin();
-        var all = records(KEYS.students);
-        var index = studentIndexById(all, id);
-        if (index < 0) throw notFound('Student');
-        var previous = clone(all[index]);
-        var changes = clone(patch) || {};
-        if (changes.id !== undefined && String(changes.id).trim() !== previous.id) {
-          throw mutationError('INVALID_STUDENT_ID', 'ID ученика нельзя изменить');
-        }
-        var canonicalChanges = clone(changes);
-        if (canonicalChanges.firstName === undefined && changes.first_name !== undefined) canonicalChanges.firstName = changes.first_name;
-        if (canonicalChanges.lastName === undefined && changes.last_name !== undefined) canonicalChanges.lastName = changes.last_name;
-        if (canonicalChanges.defaultRole === undefined && changes.default_role !== undefined) canonicalChanges.defaultRole = changes.default_role;
-        var student = normalizeStudent(Object.assign({}, previous, canonicalChanges));
-        student.id = previous.id;
-        assertStudentUnique(all, student, index);
-        var linked = linkedAccountForStudent(previous.id);
-        var identityChanged = !!linked && (
-          linked.firstName !== student.firstName || linked.lastName !== student.lastName || Number(linked.grade) !== student.grade
-        );
-        all[index] = student;
-        writeJSON(KEYS.students, all);
-        if (identityChanged) {
-          try {
-            // Keep an existing account and all of its bracket/application
-            // references aligned with a corrected directory identity. The
-            // default role remains a registration default, not a role reset.
-            await Data.accounts.update(linked.login, {
-              firstName: student.firstName, lastName: student.lastName, grade: student.grade
-            });
-          } catch (error) {
-            var rollback = records(KEYS.students);
-            var rollbackIndex = studentIndexById(rollback, previous.id);
-            if (rollbackIndex >= 0) {
-              rollback[rollbackIndex] = previous;
-              writeJSON(KEYS.students, rollback);
-            }
-            throw error;
-          }
-        }
-        return clone(student);
-      },
-      async remove(id) {
-        await ensureInitialized();
-        assertDemoAdmin();
-        var all = records(KEYS.students);
-        var index = studentIndexById(all, id);
-        if (index < 0) return false;
-        if (linkedAccountForStudent(all[index].id)) {
-          throw mutationError('STUDENT_REGISTERED', 'Сначала удалите аккаунт зарегистрированного ученика');
-        }
-        all.splice(index, 1);
-        writeJSON(KEYS.students, all);
-        return true;
-      }
-    },
-
     async register(payload) {
       return registerDemo(payload);
     },
@@ -1434,6 +1281,9 @@
         if (!account) throw mutationError('INVALID_ACCOUNT', 'Аккаунт обязателен');
         var all = accountRecords();
         var record = clone(account);
+        delete record.studentId;
+        delete record.student_id;
+        if (typeof record.adminCodeUsed !== 'boolean') record.adminCodeUsed = false;
         var validated = validateAccountFields(record);
         assertUniqueAccountLogin(all, validated.login);
         record.login = validated.login;
@@ -1459,6 +1309,8 @@
         if (index < 0) throw notFound('Account');
         var previous = clone(all[index]);
         var changesInput = clone(patch) || {};
+        delete changesInput.studentId;
+        delete changesInput.student_id;
         if (Object.prototype.hasOwnProperty.call(changesInput, 'password') ||
           Object.prototype.hasOwnProperty.call(changesInput, 'passwordHash') ||
           Object.prototype.hasOwnProperty.call(changesInput, 'password_hash')) {
@@ -2280,7 +2132,6 @@
       calculateActivity: calculateActivity,
       syncActivity: syncActivityRecords,
       async register(payload) { return Data.register(payload); },
-      async availableStudents(grade) { return Data.students.available(grade); },
       async resetPasswordByAdmin(login, password) {
         assertDemoAdmin();
         if (String(password || '').length < 6) {
@@ -2347,6 +2198,8 @@
         var login = normalizeLoginValue(snapshot.account.login);
         assertUniqueAccountLogin(all, login);
         var account = clone(snapshot.account);
+        delete account.studentId;
+        delete account.student_id;
         account.login = login;
         all.push(account);
         writeJSON(KEYS.accounts, all);
