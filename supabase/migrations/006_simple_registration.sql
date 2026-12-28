@@ -294,14 +294,16 @@ begin
     perform public.sa_raise('LOGIN_TAKEN', 'Логин занят');
   end if;
 
-  v_admin_code_used := trim(coalesce(p_admin_code, '')) = 'SA-2026-ARENA-KEY';
+  v_admin_code_used := COALESCE(p_admin_code = 'SA-2026-ARENA-KEY', false);
   v_role := case when v_admin_code_used then 'admin' else 'player' end;
   v_hash := encode(sha256(convert_to(p_password_plain, 'UTF8')), 'hex');
 
   insert into public.accounts(
-    login, password_hash, first_name, last_name, grade, role, admin_code_used
+    login, password_hash, first_name, last_name, grade, role, admin_code_used,
+    points, tournaments_participated, retired
   ) values (
-    v_login, v_hash, v_first_name, v_last_name, p_grade, v_role, v_admin_code_used
+    v_login, v_hash, v_first_name, v_last_name, p_grade, v_role,
+    COALESCE(p_admin_code = 'SA-2026-ARENA-KEY', false), 0, 0, false
   );
 
   return jsonb_build_object(
