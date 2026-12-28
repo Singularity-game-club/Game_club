@@ -314,41 +314,43 @@
 
     async function register(payload) {
       payload = payload || {};
-      var login = normalizeLogin(payload.login);
-      var firstNameValue = payload.firstName !== undefined ? payload.firstName : payload.first_name;
-      var lastNameValue = payload.lastName !== undefined ? payload.lastName : payload.last_name;
-      var firstName = String(firstNameValue == null ? '' : firstNameValue).trim();
-      var lastName = String(lastNameValue == null ? '' : lastNameValue).trim();
-      var password = String(payload.password || '');
-      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(login)) {
+      var loginValue = normalizeLogin(payload.login);
+      var firstNameInput = payload.firstName !== undefined ? payload.firstName : payload.first_name;
+      var lastNameInput = payload.lastName !== undefined ? payload.lastName : payload.last_name;
+      var firstNameValue = String(firstNameInput == null ? '' : firstNameInput).trim();
+      var lastNameValue = String(lastNameInput == null ? '' : lastNameInput).trim();
+      var passwordValue = String(payload.password || '');
+      var numericGrade = Number(payload.grade);
+      var adminCodeInput = payload.adminCode !== undefined ? payload.adminCode : payload.admin_code;
+      var adminCodeValue = String(adminCodeInput == null ? '' : adminCodeInput).trim();
+      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(loginValue)) {
         throw makeError('INVALID_LOGIN', 'Неверный формат логина: 3–32 символа; латиница, цифры, точка, дефис или underscore');
       }
-      if (!firstName || !lastName || firstName.length > 60 || lastName.length > 60) {
+      if (!firstNameValue || !lastNameValue || firstNameValue.length > 60 || lastNameValue.length > 60) {
         throw makeError('INVALID_NAME', 'Имя и фамилия обязательны и не должны превышать 60 символов');
       }
       if (typeof payload.grade === 'boolean' || payload.grade === null || payload.grade === '' ||
-        !Number.isInteger(Number(payload.grade)) || Number(payload.grade) < 1 || Number(payload.grade) > 11) {
+        !Number.isInteger(numericGrade) || numericGrade < 1 || numericGrade > 11) {
         throw makeError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
       }
-      if (password.length < 6) throw makeError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
-      if (payload.confirmation !== undefined && password !== String(payload.confirmation || '')) {
+      var gradeValue = parseInt(String(numericGrade), 10);
+      if (passwordValue.length < 6) throw makeError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
+      if (payload.confirmation !== undefined && passwordValue !== String(payload.confirmation || '')) {
         throw makeError('PASSWORD_MISMATCH', 'Пароли не совпадают');
       }
       if (payload.acknowledged !== true && payload.acknowledge !== true) {
         throw makeError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что логин нельзя изменить и для сброса пароля нужно обратиться к администратору');
       }
-      var adminCodeValue = payload.adminCode !== undefined ? payload.adminCode : payload.admin_code;
-      var adminCode = String(adminCodeValue == null ? '' : adminCodeValue).trim();
       // sa_register receives the plain password and performs the SHA-256 hash
       // in SQL. Auth.login subsequently hashes the same plain password for
       // sa_verify_login, so registration and the automatic sign-in agree.
       var result = await rpc('sa_register', {
-        p_login: login,
-        p_password_plain: password,
-        p_first_name: firstName,
-        p_last_name: lastName,
-        p_grade: Number(payload.grade),
-        p_admin_code: adminCode || null
+        p_login: loginValue,
+        p_password_plain: passwordValue,
+        p_first_name: firstNameValue,
+        p_last_name: lastNameValue,
+        p_grade: gradeValue,
+        p_admin_code: adminCodeValue || null
       }, false);
       return mapAccount(result);
     }
