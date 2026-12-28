@@ -616,8 +616,14 @@
     var autofocus = modalElement.querySelector('[autofocus]');
     var focusable = focusableElements(modalElement);
     var target = autofocus || focusable[0] || modalElement;
-    setTimeout(function () { target.focus(); }, 0);
+    setTimeout(function () { if (target.isConnected) target.focus(); }, 0);
     return { element: modalElement, overlay: overlay, close: close };
+  }
+
+  function closeModal() {
+    if (!activeModal) return false;
+    activeModal.close();
+    return true;
   }
 
   function confirmDialog(options) {
@@ -747,6 +753,7 @@
     inlineSelect: inlineSelect,
     toast: toast,
     openModal: openModal,
+    closeModal: closeModal,
     confirmDialog: confirmDialog,
     initAnimations: initAnimations,
     countUp: countUp,
