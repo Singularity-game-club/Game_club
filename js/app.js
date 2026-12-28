@@ -167,6 +167,13 @@
 
   function openLogin(options) {
     options = options || {};
+    // The registration page and the login modal are mutually exclusive. If a
+    // login action is requested while #/register is active, use the login route
+    // instead of stacking a modal on top of the registration form.
+    if (parseRoute().name === 'register') {
+      App.navigate('#/login');
+      return;
+    }
     var redirect = options.redirect || null;
     var form = UI.el('form', { className: 'login-form', attrs: { novalidate: 'novalidate' } });
     var loginInput = UI.el('input', {
@@ -242,7 +249,7 @@
         }
       }
     });
-    setTimeout(function () { loginInput.focus(); }, 0);
+    setTimeout(function () { if (loginInput.isConnected) loginInput.focus(); }, 0);
   }
 
   function requestApplication(tournamentId) {
@@ -529,6 +536,13 @@
 
   App.renderRoute = async function () {
     var sequence = ++routeSequence;
+    var route = parseRoute();
+    // Closing through the modal API removes the overlay, restores focus and
+    // unregisters the modal keydown/focus trap. Merely clearing #modal-root
+    // would leave that trap active.
+    if ((route.name === 'register' || route.name === 'login') && typeof UI.closeModal === 'function') {
+      UI.closeModal();
+    }
     if (typeof App.stopBracketView === 'function') App.stopBracketView();
     if (typeof App.stopTeamView === 'function') App.stopTeamView();
     if (typeof App.stopProfileView === 'function') App.stopProfileView();
@@ -536,7 +550,6 @@
     if (typeof App.stopHeroBackground === 'function') App.stopHeroBackground();
     closeMobile();
     closeUserDropdown();
-    var route = parseRoute();
     if (route.name === 'unknown') {
       if (global.location.hash !== '#/') global.location.hash = '#/';
       return;
