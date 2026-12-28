@@ -62,7 +62,8 @@ end;
 $$;
 
 -- Keep the hash-free public view, now including the public directory link.
-create or replace view public.public_accounts as
+drop view if exists public.public_accounts;
+create view public.public_accounts as
   select login, first_name, last_name, grade, role, created_at, student_id,
     points, tournaments_participated
   from public.accounts

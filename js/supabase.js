@@ -193,23 +193,9 @@
       grade: row.grade,
       role: row.role,
       createdAt: row.createdAt !== undefined ? row.createdAt : row.created_at,
-      studentId: row.studentId !== undefined ? row.studentId : row.student_id,
       points: Number(row.points || 0),
       tournamentsParticipated: Number(row.tournamentsParticipated !== undefined
         ? row.tournamentsParticipated : (row.tournaments_participated || 0))
-    };
-  }
-
-  function mapStudent(row) {
-    if (!row) return null;
-    return {
-      id: row.id,
-      firstName: row.firstName !== undefined ? row.firstName : row.first_name,
-      lastName: row.lastName !== undefined ? row.lastName : row.last_name,
-      grade: Number(row.grade),
-      defaultRole: row.defaultRole !== undefined ? row.defaultRole : (row.default_role || 'player'),
-      registered: row.registered === undefined ? undefined : !!row.registered,
-      accountLogin: row.accountLogin !== undefined ? row.accountLogin : row.account_login
     };
   }
 
@@ -326,83 +312,46 @@
       return accounts.find(function (account) { return normalizeLogin(account.login) === normalized; }) || null;
     }
 
-    async function studentList(filter) {
-      var results = await Promise.all([selectRows('students'), accountList()]);
-      var accounts = results[1];
-      var all = results[0].map(function (row) {
-        var student = mapStudent(row);
-        var account = accounts.find(function (item) {
-          return item.studentId && normalizeLogin(item.studentId) === normalizeLogin(student.id);
-        });
-        student.registered = !!account;
-        student.accountLogin = account ? account.login : null;
-        return student;
-      });
-      if (typeof filter === 'function') return all.filter(filter);
-      if (!filter || typeof filter !== 'object') return all;
-      return all.filter(function (student) {
-        return Object.keys(filter).every(function (key) {
-          if (key === 'registered') return student.registered === !!filter[key];
-          if (key === 'grade') return Number(student.grade) === Number(filter[key]);
-          return student[key] === filter[key];
-        });
-      });
-    }
-
     async function register(payload) {
       payload = payload || {};
       var login = normalizeLogin(payload.login);
+      var firstNameValue = payload.firstName !== undefined ? payload.firstName : payload.first_name;
+      var lastNameValue = payload.lastName !== undefined ? payload.lastName : payload.last_name;
+      var firstName = String(firstNameValue == null ? '' : firstNameValue).trim();
+      var lastName = String(lastNameValue == null ? '' : lastNameValue).trim();
       var password = String(payload.password || '');
       if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(login)) {
-        throw makeError('INVALID_LOGIN', 'Логин: 3–32 символа; латиница, цифры, точка, дефис или underscore');
+        throw makeError('INVALID_LOGIN', 'Неверный формат логина: 3–32 символа; латиница, цифры, точка, дефис или underscore');
+      }
+      if (!firstName || !lastName || firstName.length > 60 || lastName.length > 60) {
+        throw makeError('INVALID_NAME', 'Имя и фамилия обязательны и не должны превышать 60 символов');
+      }
+      if (typeof payload.grade === 'boolean' || payload.grade === null || payload.grade === '' ||
+        !Number.isInteger(Number(payload.grade)) || Number(payload.grade) < 1 || Number(payload.grade) > 11) {
+        throw makeError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
       }
       if (password.length < 6) throw makeError('PASSWORD_TOO_SHORT', 'Пароль должен содержать не менее 6 символов');
       if (payload.confirmation !== undefined && password !== String(payload.confirmation || '')) {
         throw makeError('PASSWORD_MISMATCH', 'Пароли не совпадают');
       }
       if (payload.acknowledged !== true && payload.acknowledge !== true) {
-        throw makeError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что регистрация необратима');
+        throw makeError('ACKNOWLEDGMENT_REQUIRED', 'Подтвердите, что логин нельзя изменить и для сброса пароля нужно обратиться к администратору');
       }
-      var studentId = String(payload.studentId || payload.student_id || '').trim();
-      if (!studentId) throw makeError('STUDENT_NOT_FOUND', 'Неверный ученик');
+      var adminCodeValue = payload.adminCode !== undefined ? payload.adminCode : payload.admin_code;
+      var adminCode = String(adminCodeValue == null ? '' : adminCodeValue).trim();
+      // sa_register receives the plain password and performs the SHA-256 hash
+      // in SQL. Auth.login subsequently hashes the same plain password for
+      // sa_verify_login, so registration and the automatic sign-in agree.
       var result = await rpc('sa_register', {
         p_login: login,
-        p_password_hash: await hashPassword(password),
-        p_student_id: studentId
+        p_password_plain: password,
+        p_first_name: firstName,
+        p_last_name: lastName,
+        p_grade: Number(payload.grade),
+        p_admin_code: adminCode || null
       }, false);
       return mapAccount(result);
     }
-
-    remote.students = {
-      async list(filter) { return studentList(filter); },
-      async get(id) {
-        var students = await studentList();
-        return students.find(function (student) { return String(student.id) === String(id); }) || null;
-      },
-      async available(grade) {
-        var numericGrade = Number(grade);
-        if (!Number.isInteger(numericGrade) || numericGrade < 1 || numericGrade > 11) {
-          throw makeError('INVALID_GRADE', 'Класс должен быть целым числом от 1 до 11');
-        }
-        var result = await rpc('sa_available_students', { p_grade: numericGrade }, false);
-        return jsonRows(result).map(mapStudent);
-      },
-      async create(record) {
-        if (!record) throw makeError('INVALID_STUDENT', 'Некорректная запись ученика');
-        var result = await rpc('sa_create_student', { p_record: clone(record) });
-        return mapStudent(result);
-      },
-      async update(id, patch) {
-        if (!id) throw makeError('STUDENT_NOT_FOUND', 'Ученик не найден');
-        var result = await rpc('sa_update_student', { p_student_id: String(id), p_patch: clone(patch) || {} });
-        return mapStudent(result);
-      },
-      async remove(id) {
-        if (!id) throw makeError('STUDENT_NOT_FOUND', 'Ученик не найден');
-        var result = await rpc('sa_delete_student', { p_student_id: String(id) });
-        return !result || result.ok !== false;
-      }
-    };
 
     remote.register = register;
 
@@ -791,7 +740,6 @@
         return verifyLoginHash(login, await hashPassword(password));
       },
       async register(payload) { return remote.register(payload); },
-      async availableStudents(grade) { return remote.students.available(grade); },
       async resetPasswordByAdmin(login, password) {
         var passwordHash = await hashPassword(password);
         await rpc('sa_reset_password_by_admin', {

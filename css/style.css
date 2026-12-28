@@ -4989,7 +4989,7 @@ input[type='color'] {
   }
 }
 
-/* Stage 9 — registration, login and student directory */
+/* Stage 9 v2 — self-registration and login */
 .register-page,
 .login-page {
   min-width: 0;
@@ -5052,52 +5052,7 @@ input[type='color'] {
   color: var(--text-muted);
 }
 
-.student-filters {
-  grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) minmax(180px, 1fr);
-}
-
-.student-filters label,
-.student-filters .account-search {
-  min-width: 0;
-}
-
-.student-filters select {
-  width: 100%;
-  min-width: 0;
-}
-
-.students-table {
-  min-width: 0;
-}
-
-.students-table td,
-.students-table th {
-  overflow-wrap: anywhere;
-}
-
-.student-management-list {
-  min-width: 0;
-}
-
-@media (max-width: 1100px) {
-  .student-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .student-filters .account-search {
-    grid-column: 1 / -1;
-  }
-}
-
 @media (max-width: 699px) {
-  .student-filters {
-    grid-template-columns: 1fr;
-  }
-
-  .student-filters .account-search {
-    grid-column: auto;
-  }
-
   .register-form,
   .login-page-form {
     width: 100%;
